@@ -1,10 +1,24 @@
 export interface User {
   username: string;
+  role: "admin" | "viewer";
   usergroup: string;
+}
+
+export interface ManagedUser extends User {
+  password_set: boolean;
+}
+
+export interface ManagedGroup {
+  name: string;
+  assigned_users: string[];
 }
 
 export interface ModelFile {
   name: string;
+}
+
+export interface ManagedModel extends ModelFile {
+  groups: string[];
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
@@ -20,19 +34,29 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
+    headers,
   });
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) message = body.detail;
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") {
+        message = body.detail;
+      } else if (
+        typeof body.detail === "object" &&
+        body.detail !== null &&
+        "message" in body.detail &&
+        typeof body.detail.message === "string"
+      ) {
+        message = body.detail.message;
+      }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
@@ -62,4 +86,52 @@ export const api = {
   models: () => request<ModelFile[]>("/api/models"),
   modelUrl: (name: string) =>
     `${API_BASE}/api/models/${encodeURIComponent(name)}`,
+  adminGroups: () => request<ManagedGroup[]>("/api/admin/groups"),
+  createGroup: (name: string) =>
+    request<ManagedGroup>("/api/admin/groups", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  deleteGroup: (name: string) =>
+    request<void>(`/api/admin/groups/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  adminUsers: () => request<ManagedUser[]>("/api/admin/users"),
+  createUser: (username: string, role: User["role"], usergroup: string) =>
+    request<ManagedUser>("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ username, role, usergroup }),
+    }),
+  updateUser: (username: string, role: User["role"], usergroup: string) =>
+    request<ManagedUser>(`/api/admin/users/${encodeURIComponent(username)}`, {
+      method: "PUT",
+      body: JSON.stringify({ role, usergroup }),
+    }),
+  deleteUser: (username: string) =>
+    request<void>(`/api/admin/users/${encodeURIComponent(username)}`, {
+      method: "DELETE",
+    }),
+  adminModels: () => request<ManagedModel[]>("/api/admin/models"),
+  uploadModel: (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return request<ManagedModel>("/api/admin/models", {
+      method: "POST",
+      body: formData,
+    });
+  },
+  deleteModel: (name: string) =>
+    request<void>(`/api/admin/models/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  linkModel: (group: string, model: string) =>
+    request<void>(
+      `/api/admin/groups/${encodeURIComponent(group)}/models/${encodeURIComponent(model)}`,
+      { method: "PUT" },
+    ),
+  unlinkModel: (group: string, model: string) =>
+    request<void>(
+      `/api/admin/groups/${encodeURIComponent(group)}/models/${encodeURIComponent(model)}`,
+      { method: "DELETE" },
+    ),
 };

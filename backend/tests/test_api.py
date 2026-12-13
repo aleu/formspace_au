@@ -16,7 +16,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "GROUPS_DIR", groups_dir)
     monkeypatch.setattr(main, "MODEL_FILES_DIR", model_files_dir)
     with users_file.open("w", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(["alice", "design-team", hash_password("correct horse")])
+        writer = csv.writer(file)
+        writer.writerow(["alice", "viewer", "design-team", hash_password("correct horse")])
+        writer.writerow(["admin", "admin", "", hash_password("admin pass")])
     return TestClient(main.app)
 
 
@@ -44,7 +46,11 @@ def test_login_lists_only_group_models_and_serves_glb(client):
         "/api/auth/login", json={"username": "alice", "password": "correct horse"}
     )
     assert login_response.status_code == 200
-    assert login_response.json() == {"username": "alice", "usergroup": "design-team"}
+    assert login_response.json() == {
+        "username": "alice",
+        "role": "viewer",
+        "usergroup": "design-team",
+    }
     assert client.get("/api/models").json() == [{"name": "chair.glb"}]
 
     model_response = client.get("/api/models/chair.glb")
@@ -102,11 +108,16 @@ def test_signup_sets_password_for_provisioned_user_and_signs_in(client):
     )
 
     assert response.status_code == 200
-    assert response.json() == {"username": "bob", "usergroup": "research"}
+    assert response.json() == {
+        "username": "bob",
+        "role": "viewer",
+        "usergroup": "research",
+    }
     assert client.get("/api/auth/me").json() == response.json()
     users = main.read_users()
-    assert users["bob"][0] == "research"
-    assert main.verify_password("new passphrase", users["bob"][1])
+    assert users["bob"].usergroup == "research"
+    assert users["bob"].role == "viewer"
+    assert main.verify_password("new passphrase", users["bob"].password_hash)
 
 
 def test_signup_rejects_unprovisioned_user_and_existing_password(client):
@@ -145,10 +156,157 @@ def test_signup_rejects_password_confirmation_mismatch(client):
     )
 
     assert response.status_code == 422
-    assert main.read_users()["bob"] == ("research", "")
+    assert main.read_users()["bob"] == main.AccountRecord(
+        role="viewer",
+        usergroup="research",
+        password_hash="",
+    )
 
 
 def test_logout_clears_session_and_password_hash_verification(client):
     client.post("/api/auth/login", json={"username": "alice", "password": "correct horse"})
     assert client.post("/api/auth/logout").status_code == 204
     assert client.get("/api/auth/me").status_code == 401
+
+
+def sign_in_admin(client):
+    response = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "admin pass"},
+    )
+    assert response.status_code == 200
+    assert response.json()["role"] == "admin"
+
+
+def test_admin_only_management_and_public_user_data(client):
+    assert client.get("/api/admin/users").status_code == 401
+    client.post("/api/auth/login", json={"username": "alice", "password": "correct horse"})
+    assert client.get("/api/admin/users").status_code == 403
+
+    sign_in_admin(client)
+    response = client.get("/api/admin/users")
+
+    assert response.status_code == 200
+    assert {user["username"]: user["role"] for user in response.json()} == {
+        "admin": "admin",
+        "alice": "viewer",
+    }
+    assert "password_hash" not in response.text
+
+
+def test_admin_provisions_and_reassigns_users_and_group_removal_is_blocked(client):
+    sign_in_admin(client)
+    assert client.post("/api/admin/groups", json={"name": "team-blue"}).status_code == 201
+
+    created = client.post(
+        "/api/admin/users",
+        json={"username": "new.viewer", "role": "viewer", "usergroup": "team-blue"},
+    )
+    assert created.status_code == 201
+    assert created.json()["password_set"] is False
+    assert main.read_users()["new.viewer"].password_hash == ""
+
+    blocked = client.delete("/api/admin/groups/team-blue")
+    assert blocked.status_code == 409
+    assert "new.viewer" in blocked.json()["detail"]
+    assert (main.GROUPS_DIR / "team-blue").is_dir()
+
+    assert client.post("/api/admin/groups", json={"name": "team-green"}).status_code == 201
+    updated = client.put(
+        "/api/admin/users/new.viewer",
+        json={"role": "viewer", "usergroup": "team-green"},
+    )
+    assert updated.status_code == 200
+    assert client.delete("/api/admin/groups/team-blue").status_code == 204
+    assert not (main.GROUPS_DIR / "team-blue").exists()
+
+
+def test_admin_signup_keeps_provisioned_role_and_empty_group(client):
+    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
+        csv.writer(file).writerow(["first.admin", "admin", "", ""])
+
+    response = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "first.admin",
+            "password": "new passphrase",
+            "confirm_password": "new passphrase",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "username": "first.admin",
+        "role": "admin",
+        "usergroup": "",
+    }
+
+
+def test_admin_cannot_remove_or_demote_self_or_last_admin(client):
+    sign_in_admin(client)
+    assert client.delete("/api/admin/users/admin").status_code == 409
+    assert client.put(
+        "/api/admin/users/admin",
+        json={"role": "viewer", "usergroup": "design-team"},
+    ).status_code == 409
+
+
+def test_admin_can_demote_or_remove_another_admin_without_locking_out(client):
+    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
+        csv.writer(file).writerow(
+            ["other-admin", "admin", "", hash_password("other pass")]
+        )
+    (main.GROUPS_DIR / "design-team").mkdir(parents=True)
+    sign_in_admin(client)
+
+    update = client.put(
+        "/api/admin/users/other-admin",
+        json={"role": "viewer", "usergroup": "design-team"},
+    )
+    delete = client.delete("/api/admin/users/other-admin")
+
+    assert update.status_code == 200
+    assert update.json()["role"] == "viewer"
+    assert delete.status_code == 204
+
+
+def test_model_management_upload_link_and_delete_cleans_group_links(client):
+    sign_in_admin(client)
+    assert client.post("/api/admin/groups", json={"name": "team-blue"}).status_code == 201
+    assert client.post("/api/admin/groups", json={"name": "team-green"}).status_code == 201
+
+    upload = client.post(
+        "/api/admin/models",
+        files={"file": ("sample.glb", b"glTFbinary-data", "model/gltf-binary")},
+    )
+    assert upload.status_code == 201
+    assert upload.json() == {"name": "sample.glb", "groups": []}
+
+    linked = client.put("/api/admin/groups/team-blue/models/sample.glb")
+    assert linked.status_code == 204
+    assert client.put("/api/admin/groups/team-green/models/sample.glb").status_code == 204
+    assert client.get("/api/admin/models").json() == [
+        {"name": "sample.glb", "groups": ["team-blue", "team-green"]}
+    ]
+
+    deleted = client.delete("/api/admin/models/sample.glb")
+    assert deleted.status_code == 204
+    assert not (main.MODEL_FILES_DIR / "sample.glb").exists()
+    assert not (main.GROUPS_DIR / "team-blue" / "sample.glb").is_symlink()
+    assert not (main.GROUPS_DIR / "team-green" / "sample.glb").is_symlink()
+
+
+def test_model_upload_rejects_invalid_glb_and_viewers_cannot_manage(client):
+    sign_in_admin(client)
+    invalid = client.post(
+        "/api/admin/models",
+        files={"file": ("invalid.glb", b"not-glb", "model/gltf-binary")},
+    )
+    assert invalid.status_code == 422
+
+    client.post("/api/auth/login", json={"username": "alice", "password": "correct horse"})
+    forbidden = client.post(
+        "/api/admin/models",
+        files={"file": ("valid.glb", b"glTFbinary-data", "model/gltf-binary")},
+    )
+    assert forbidden.status_code == 403

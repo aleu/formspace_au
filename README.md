@@ -30,11 +30,17 @@ each user's group-specific model library.
    The frontend is at `http://localhost:5173`; the API is at
    `http://localhost:8000`.
 
-3. Create a `.users` file in the project root. Each CSV row is either
-   `username,usergroup` for a pre-provisioned account that can set its password
-   through Sign up, or `username,usergroup,password` for an account with an
-   existing password. Rows may have a header. Passwords must be stored as scrypt
-   hashes, not plaintext. Generate one with:
+3. Create a `.users` file in the project root. Each row has the fields
+   `username,role,usergroup,password_hash`. For example, provision an initial
+   administrator with an empty group and password hash:
+
+   ```csv
+   studio-admin,admin,,
+   ```
+
+   The administrator can then set a password through Sign up. Existing accounts
+   use the `viewer` role and must belong to a group. Passwords must be stored as
+   scrypt hashes, not plaintext. Generate one with:
 
    ```sh
    cd backend
@@ -44,13 +50,13 @@ each user's group-specific model library.
    Add the printed hash to a CSV row, for example:
 
    ```csv
-   alice,design-team,scrypt$generated-salt$generated-hash
+   alice,viewer,design-team,scrypt$generated-salt$generated-hash
    ```
 
-   You manage account usernames and groups by editing `.users`. Group names may
-   contain letters, digits, underscores, and hyphens, and must start with a
-   letter or digit. Users can only sign up if their two-column account row is
-   already present.
+   Users can only sign up if a row for them is already provisioned with an empty
+   password-hash field. Administrators can manage groups, users, and models from
+   the Management page. Removing a group is blocked while users are assigned to
+   it; remove a model to also remove its group links.
 
 4. Put each `.glb` asset in `models/`, then add a symbolic link to it from the
    group folder to make it available to that group. For example:

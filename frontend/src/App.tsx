@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError, type ModelFile, type User } from "./api";
+import AdminManagement from "./AdminManagement";
 
 const ModelViewer = lazy(() => import("./ModelViewer"));
 const DEFAULT_LIGHT_POSITION: [number, number, number] = [4, 6, 5];
@@ -107,6 +108,7 @@ function App() {
   );
   const [showGrid, setShowGrid] = useState(DEFAULT_SHOW_GRID);
   const [isLightingOpen, setIsLightingOpen] = useState(false);
+  const [isManagementOpen, setIsManagementOpen] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -140,6 +142,10 @@ function App() {
       .catch((cause: unknown) => setError(errorMessage(cause)))
       .finally(() => setIsLoadingModels(false));
   }, [isLoading, user]);
+
+  useEffect(() => {
+    setIsManagementOpen(user?.role === "admin");
+  }, [user]);
 
   function chooseLocalFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -255,13 +261,22 @@ function App() {
         </a>
         <div className="topbar-center">
           <span className="live-dot" />
-          <span>MODEL WORKSPACE</span>
+          <span>{isManagementOpen ? "ADMIN MANAGEMENT" : "MODEL WORKSPACE"}</span>
         </div>
         <div className="account-area">
           {user ? (
             <div className="signed-in">
               <span className="avatar">{user.username.slice(0, 1).toUpperCase()}</span>
               <span className="account-name">{user.username}</span>
+              {user.role === "admin" && (
+                <button
+                  className="management-toggle"
+                  onClick={() => setIsManagementOpen((open) => !open)}
+                  type="button"
+                >
+                  {isManagementOpen ? "Workspace" : "Manage"}
+                </button>
+              )}
               <button
                 className="icon-button signout-button"
                 onClick={signOut}
@@ -363,6 +378,12 @@ function App() {
         </div>
       </header>
 
+      {user?.role === "admin" && isManagementOpen ? (
+        <AdminManagement
+          currentUser={user}
+          onBack={() => setIsManagementOpen(false)}
+        />
+      ) : (
       <div className="workspace">
         <aside className="sidebar">
           <div className="section-label">YOUR SPACE</div>
@@ -697,6 +718,7 @@ function App() {
           </footer>
         </main>
       </div>
+      )}
       {error && !isSigningIn && (
         <div className="toast-error" role="alert">
           <span>{error}</span>
