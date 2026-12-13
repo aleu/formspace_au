@@ -94,9 +94,46 @@ def test_login_rejects_bad_password_and_traversal(client):
     assert client.get("/api/models/%2e%2e%2f.users").status_code == 404
 
 
+@pytest.mark.parametrize(
+    "record",
+    [
+        ["bob", "viewer"],
+        ["bob", "viewer", ""],
+        ["bob", "viewer", "", ""],
+    ],
+)
+def test_signup_supports_provisioned_users_without_a_group(client, record):
+    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
+        csv.writer(file).writerow(record)
+
+    response = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "bob",
+            "password": "new passphrase",
+            "confirm_password": "new passphrase",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "username": "bob",
+        "role": "viewer",
+        "usergroup": "",
+    }
+    assert client.get("/api/auth/me").json() == response.json()
+    assert client.get("/api/models").json() == []
+    assert not (main.GROUPS_DIR / "viewer").exists()
+    users = main.read_users()
+    assert users["bob"].usergroup == ""
+    assert users["bob"].role == "viewer"
+    assert main.verify_password("new passphrase", users["bob"].password_hash)
+
+
 def test_signup_sets_password_for_provisioned_user_and_signs_in(client):
     with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(["bob", "research"])
+        csv.writer(file).writerow(["bob", "viewer", "research"])
+    (main.GROUPS_DIR / "research").mkdir(parents=True)
 
     response = client.post(
         "/api/auth/signup",
@@ -118,6 +155,17 @@ def test_signup_sets_password_for_provisioned_user_and_signs_in(client):
     assert users["bob"].usergroup == "research"
     assert users["bob"].role == "viewer"
     assert main.verify_password("new passphrase", users["bob"].password_hash)
+
+
+def test_role_only_admin_provision_has_no_group(client):
+    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
+        csv.writer(file).writerow(["first.admin", "admin"])
+
+    assert main.read_users()["first.admin"] == main.AccountRecord(
+        role="admin",
+        usergroup="",
+        password_hash="",
+    )
 
 
 def test_signup_rejects_unprovisioned_user_and_existing_password(client):
@@ -194,7 +242,7 @@ def test_admin_only_management_and_public_user_data(client):
     assert "password_hash" not in response.text
 
 
-def test_admin_provisions_and_reassigns_users_and_group_removal_is_blocked(client):
+def test_admin_provisions_and_group_removal_clears_user_membership(client):
     sign_in_admin(client)
     assert client.post("/api/admin/groups", json={"name": "team-blue"}).status_code == 201
 
@@ -205,20 +253,18 @@ def test_admin_provisions_and_reassigns_users_and_group_removal_is_blocked(clien
     assert created.status_code == 201
     assert created.json()["password_set"] is False
     assert main.read_users()["new.viewer"].password_hash == ""
-
-    blocked = client.delete("/api/admin/groups/team-blue")
-    assert blocked.status_code == 409
-    assert "new.viewer" in blocked.json()["detail"]
-    assert (main.GROUPS_DIR / "team-blue").is_dir()
-
-    assert client.post("/api/admin/groups", json={"name": "team-green"}).status_code == 201
-    updated = client.put(
-        "/api/admin/users/new.viewer",
-        json={"role": "viewer", "usergroup": "team-green"},
+    assert main.read_users()["new.viewer"].usergroup == "team-blue"
+    another_created = client.post(
+        "/api/admin/users",
+        json={"username": "another.viewer", "role": "viewer", "usergroup": "team-blue"},
     )
-    assert updated.status_code == 200
-    assert client.delete("/api/admin/groups/team-blue").status_code == 204
+    assert another_created.status_code == 201
+
+    deleted = client.delete("/api/admin/groups/team-blue")
+    assert deleted.status_code == 204
     assert not (main.GROUPS_DIR / "team-blue").exists()
+    assert main.read_users()["new.viewer"].usergroup == ""
+    assert main.read_users()["another.viewer"].usergroup == ""
 
 
 def test_admin_signup_keeps_provisioned_role_and_empty_group(client):

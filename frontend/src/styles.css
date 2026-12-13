@@ -154,7 +154,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #9bbda4; outline-
 .management-create-form > input { flex: 1; }
 .management-create-form select { min-width: 110px; }
 .management-create-form .primary-button { min-height: 36px; padding: 0 12px; font-size: 10px; white-space: nowrap; }
-.management-list { display: flex; flex-direction: column; gap: 8px; }
+.management-filters { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.management-filters input, .management-filters select { min-width: 0; min-height: 36px; padding: 0 10px; border: 1px solid #343c36; border-radius: 6px; background: #141715; color: #d7ded7; font-size: 11px; }
+.management-filters input { flex: 1; }
+.management-filters select { max-width: 190px; }
+.management-results-count { flex: 0 0 auto; margin: 0 0 0 auto; color: #818a83; font-size: 10px; white-space: nowrap; }
+.management-list { display: flex; max-height: min(55vh, 560px); flex-direction: column; gap: 8px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .management-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px; border: 1px solid #2c332e; border-radius: 7px; background: #1c211e; }
 .management-card-main { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
 .management-card-icon { display: grid; flex: 0 0 31px; width: 31px; height: 31px; place-items: center; border: 1px solid #38463b; border-radius: 7px; background: #252e28; color: #a7c4ad; }
@@ -292,6 +297,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #9bbda4; outline-
   .management-panel { padding: 12px; }
   .management-create-form { align-items: stretch; flex-direction: column; }
   .management-create-form > input, .management-create-form select, .management-create-form .primary-button { width: 100%; }
+  .management-filters { align-items: stretch; flex-direction: column; }
+  .management-filters input, .management-filters select { width: 100%; max-width: none; }
+  .management-results-count { align-self: flex-end; }
   .user-create-form { display: flex; }
   .management-card { align-items: flex-start; }
   .user-card { flex-direction: column; }

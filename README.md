@@ -30,17 +30,19 @@ each user's group-specific model library.
    The frontend is at `http://localhost:5173`; the API is at
    `http://localhost:8000`.
 
-3. Create a `.users` file in the project root. Each row has the fields
-   `username,role,usergroup,password_hash`. For example, provision an initial
-   administrator with an empty group and password hash:
+3. Create a `.users` file in the project root. Rows may use the full format
+   `username,role,usergroup,password_hash` or a reduced provisioning format.
+   The role-only row `studio-admin,admin` provisions an administrator without a
+   group; optional trailing empty fields are also accepted:
 
    ```csv
-   studio-admin,admin,,
+   studio-admin,admin
+   alice,viewer,
    ```
 
-   The administrator can then set a password through Sign up. Existing accounts
-   use the `viewer` role and must belong to a group. Passwords must be stored as
-   scrypt hashes, not plaintext. Generate one with:
+   Users may have no group membership. The administrator can set a password
+   through Sign up. Passwords must be stored as scrypt hashes, not plaintext.
+   Generate one with:
 
    ```sh
    cd backend
@@ -55,8 +57,8 @@ each user's group-specific model library.
 
    Users can only sign up if a row for them is already provisioned with an empty
    password-hash field. Administrators can manage groups, users, and models from
-   the Management page. Removing a group is blocked while users are assigned to
-   it; remove a model to also remove its group links.
+   the Management page. Removing a group clears that group membership from its
+   users; removing a model also removes its group links.
 
 4. Put each `.glb` asset in `models/`, then add a symbolic link to it from the
    group folder to make it available to that group. For example:

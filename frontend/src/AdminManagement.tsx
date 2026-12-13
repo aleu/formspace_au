@@ -25,6 +25,12 @@ import {
 } from "./api";
 
 type ManagementTab = "groups" | "users" | "models";
+const NO_GROUP_FILTER = "__no_group__";
+const UNLINKED_MODELS_FILTER = "__unlinked__";
+
+function matchesSearch(value: string, query: string): boolean {
+  return value.toLowerCase().includes(query.trim().toLowerCase());
+}
 
 interface AdminManagementProps {
   currentUser: User;
@@ -137,6 +143,14 @@ export default function AdminManagement({
   }
 
   async function removeGroup(group: ManagedGroup) {
+    if (
+      group.assigned_users.length > 0
+      && !window.confirm(
+        `Remove group ${group.name}? The following users will lose group membership: ${group.assigned_users.join(", ")}.`,
+      )
+    ) {
+      return;
+    }
     await perform(() => api.deleteGroup(group.name), "Group removed.");
   }
 
@@ -258,6 +272,9 @@ function GroupsPanel({
   value: string;
   onValueChange: (value: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const filteredGroups = groups.filter((group) => matchesSearch(group.name, query));
+
   return (
     <>
       <div className="management-panel-heading">
@@ -282,8 +299,21 @@ function GroupsPanel({
           <FolderPlus size={15} /> Add group
         </button>
       </form>
+      <div className="management-filters">
+        <label className="sr-only" htmlFor="group-search">Search groups</label>
+        <input
+          id="group-search"
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search groups"
+          type="search"
+          value={query}
+        />
+        <p className="management-results-count">
+          Showing {filteredGroups.length} of {groups.length}
+        </p>
+      </div>
       <div className="management-list">
-        {groups.length ? groups.map((group) => (
+        {filteredGroups.length ? filteredGroups.map((group) => (
           <article className="management-card" key={group.name}>
             <div className="management-card-main">
               <div className="management-card-icon"><FolderPlus size={17} /></div>
@@ -294,25 +324,24 @@ function GroupsPanel({
                     ? `Assigned users: ${group.assigned_users.join(", ")}`
                     : "No users assigned"}
                 </p>
-                {group.assigned_users.length > 0 && (
-                  <p className="management-hint">
-                    Reassign these users before removing this group.
-                  </p>
-                )}
               </div>
             </div>
             <button
               aria-label={`Remove group ${group.name}`}
               className="management-icon-button danger"
-              disabled={busy || group.assigned_users.length > 0}
+              disabled={busy}
               onClick={() => onDelete(group)}
-              title={group.assigned_users.length ? "Reassign users first" : "Remove group"}
+              title="Remove group"
               type="button"
             >
               <Trash2 size={15} />
             </button>
           </article>
-        )) : <p className="management-empty">No groups have been created.</p>}
+        )) : (
+          <p className="management-empty">
+            {groups.length ? "No groups match your search." : "No groups have been created."}
+          </p>
+        )}
       </div>
     </>
   );
@@ -347,6 +376,28 @@ function UsersPanel({
   onUsernameChange: (username: string) => void;
   users: ManagedUser[];
 }) {
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
+  const [groupFilter, setGroupFilter] = useState("");
+  useEffect(() => {
+    if (
+      groupFilter
+      && groupFilter !== NO_GROUP_FILTER
+      && !groups.some((group) => group.name === groupFilter)
+    ) {
+      setGroupFilter("");
+    }
+  }, [groupFilter, groups]);
+  const filteredUsers = users.filter((user) => {
+    if (!matchesSearch(user.username, query)) return false;
+    if (roleFilter && user.role !== roleFilter) return false;
+    if (groupFilter === NO_GROUP_FILTER && user.usergroup) return false;
+    if (groupFilter && groupFilter !== NO_GROUP_FILTER && user.usergroup !== groupFilter) {
+      return false;
+    }
+    return true;
+  });
+
   return (
     <>
       <div className="management-panel-heading">
@@ -380,15 +431,49 @@ function UsersPanel({
           id="new-user-group"
           groups={groups}
           onChange={onUserGroupChange}
-          required={newRole === "viewer"}
           value={newUserGroup}
         />
         <button className="primary-button" disabled={busy} type="submit">
           <Users size={15} /> Add user
         </button>
       </form>
+      <div className="management-filters">
+        <label className="sr-only" htmlFor="user-search">Search users</label>
+        <input
+          id="user-search"
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search usernames"
+          type="search"
+          value={query}
+        />
+        <label className="sr-only" htmlFor="user-role-filter">Filter users by role</label>
+        <select
+          id="user-role-filter"
+          onChange={(event) => setRoleFilter(event.target.value)}
+          value={roleFilter}
+        >
+          <option value="">All roles</option>
+          <option value="admin">Admin</option>
+          <option value="viewer">Viewer</option>
+        </select>
+        <label className="sr-only" htmlFor="user-group-filter">Filter users by group</label>
+        <select
+          id="user-group-filter"
+          onChange={(event) => setGroupFilter(event.target.value)}
+          value={groupFilter}
+        >
+          <option value="">All groups</option>
+          <option value={NO_GROUP_FILTER}>No group</option>
+          {groups.map((group) => (
+            <option key={group.name} value={group.name}>{group.name}</option>
+          ))}
+        </select>
+        <p className="management-results-count">
+          Showing {filteredUsers.length} of {users.length}
+        </p>
+      </div>
       <div className="management-list">
-        {users.map((user) => (
+        {filteredUsers.map((user) => (
           <ManagedUserRow
             busy={busy}
             currentUser={user.username === currentUsername}
@@ -399,7 +484,11 @@ function UsersPanel({
             user={user}
           />
         ))}
-        {!users.length && <p className="management-empty">No users have been provisioned.</p>}
+        {!filteredUsers.length && (
+          <p className="management-empty">
+            {users.length ? "No users match these filters." : "No users have been provisioned."}
+          </p>
+        )}
       </div>
     </>
   );
@@ -456,7 +545,6 @@ function ManagedUserRow({
         <GroupSelect
           groups={groups}
           onChange={setUsergroup}
-          required={role === "viewer"}
           value={usergroup}
         />
         <button className="secondary-button compact-button" disabled={busy} type="submit">
@@ -481,13 +569,11 @@ function GroupSelect({
   groups,
   id,
   onChange,
-  required,
   value,
 }: {
   groups: ManagedGroup[];
   id?: string;
   onChange: (group: string) => void;
-  required: boolean;
   value: string;
 }) {
   return (
@@ -495,7 +581,6 @@ function GroupSelect({
       aria-label="User group"
       id={id}
       onChange={(event) => onChange(event.target.value)}
-      required={required}
       value={value}
     >
       <option value="">No group</option>
@@ -528,9 +613,25 @@ function ModelsPanel({
   onUnlink: (group: string, model: string) => void;
 }) {
   const uploadForm = useRef<HTMLFormElement>(null);
+  const [query, setQuery] = useState("");
+  const [groupFilter, setGroupFilter] = useState("");
+  useEffect(() => {
+    if (
+      groupFilter
+      && groupFilter !== UNLINKED_MODELS_FILTER
+      && !groups.some((group) => group.name === groupFilter)
+    ) {
+      setGroupFilter("");
+    }
+  }, [groupFilter, groups]);
   useEffect(() => {
     if (!uploadFile) uploadForm.current?.reset();
   }, [uploadFile]);
+  const filteredModels = models.filter((model) => {
+    if (!matchesSearch(model.name, query)) return false;
+    if (groupFilter === UNLINKED_MODELS_FILTER) return model.groups.length === 0;
+    return !groupFilter || model.groups.includes(groupFilter);
+  });
 
   return (
     <>
@@ -559,8 +660,33 @@ function ModelsPanel({
           <Upload size={15} /> Upload model
         </button>
       </form>
+      <div className="management-filters">
+        <label className="sr-only" htmlFor="model-search">Search models</label>
+        <input
+          id="model-search"
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search model filenames"
+          type="search"
+          value={query}
+        />
+        <label className="sr-only" htmlFor="model-group-filter">Filter models by group</label>
+        <select
+          id="model-group-filter"
+          onChange={(event) => setGroupFilter(event.target.value)}
+          value={groupFilter}
+        >
+          <option value="">All groups</option>
+          <option value={UNLINKED_MODELS_FILTER}>Not linked</option>
+          {groups.map((group) => (
+            <option key={group.name} value={group.name}>{group.name}</option>
+          ))}
+        </select>
+        <p className="management-results-count">
+          Showing {filteredModels.length} of {models.length}
+        </p>
+      </div>
       <div className="management-list">
-        {models.map((model) => (
+        {filteredModels.map((model) => (
           <ManagedModelRow
             busy={busy}
             groups={groups}
@@ -571,7 +697,11 @@ function ModelsPanel({
             onUnlink={(group) => onUnlink(group, model.name)}
           />
         ))}
-        {!models.length && <p className="management-empty">No models have been uploaded.</p>}
+        {!filteredModels.length && (
+          <p className="management-empty">
+            {models.length ? "No models match these filters." : "No models have been uploaded."}
+          </p>
+        )}
       </div>
     </>
   );

@@ -139,17 +139,21 @@ def read_users() -> dict[str, AccountRecord]:
                     username, usergroup, password_hash = values
                     role_value = "viewer"
                 else:
-                    username, usergroup = values
                     password_hash = ""
-                    role_value = "viewer"
+                    username, second_value = values
+                    if second_value in ("admin", "viewer"):
+                        role_value = second_value
+                        usergroup = ""
+                    else:
+                        role_value = "viewer"
+                        usergroup = second_value
                 if role_value not in ("admin", "viewer"):
                     raise HTTPException(
                         status_code=500,
                         detail="The .users file contains an invalid role.",
                     )
                 role: UserRole = "admin" if role_value == "admin" else "viewer"
-                valid_group = not usergroup and role == "admin"
-                valid_group = valid_group or bool(GROUP_PATTERN.fullmatch(usergroup))
+                valid_group = not usergroup or bool(GROUP_PATTERN.fullmatch(usergroup))
                 if not username or not USERNAME_PATTERN.fullmatch(username) or not valid_group:
                     raise HTTPException(
                         status_code=500,
@@ -303,7 +307,7 @@ def existing_group_directory(group_name: str) -> Path:
 
 
 def validate_usergroup(role: UserRole, usergroup: str) -> None:
-    if not usergroup and role == "admin":
+    if not usergroup:
         return
     if not GROUP_PATTERN.fullmatch(usergroup):
         raise HTTPException(status_code=422, detail="A valid group is required.")
@@ -428,23 +432,26 @@ def admin_delete_group(group_name: str, admin: AdminUser) -> Response:
         raise HTTPException(status_code=404, detail="Model group not found.")
     with USERS_LOCK, MODEL_FILES_LOCK:
         accounts = read_users()
-        assigned_users = sorted(
-            username
-            for username, account in accounts.items()
-            if account.usergroup == group_name
-        )
-        if assigned_users:
-            names = ", ".join(assigned_users)
-            raise HTTPException(
-                status_code=409,
-                detail=f"Reassign these users before removing the group: {names}.",
+        updated_accounts = {
+            username: AccountRecord(
+                role=account.role,
+                usergroup="" if account.usergroup == group_name else account.usergroup,
+                password_hash=account.password_hash,
             )
+            for username, account in accounts.items()
+        }
         group_dir = GROUPS_DIR.resolve() / group_name
         if group_dir.is_symlink() or not group_dir.is_dir():
             raise HTTPException(status_code=404, detail="Model group not found.")
         try:
             if group_dir.resolve(strict=True) != group_dir:
                 raise HTTPException(status_code=404, detail="Model group not found.")
+        except OSError as error:
+            logger.exception("Could not remove group %s", group_name)
+            raise HTTPException(status_code=500, detail="Could not remove the group.") from error
+        if updated_accounts != accounts:
+            write_users(updated_accounts)
+        try:
             shutil.rmtree(group_dir)
         except OSError as error:
             logger.exception("Could not remove group %s", group_name)
