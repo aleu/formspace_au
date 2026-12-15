@@ -24,7 +24,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 USERS_FILE = Path(os.environ.get("USERS_FILE", PROJECT_ROOT / ".users"))
 GROUPS_DIR = Path(os.environ.get("GROUPS_DIR", PROJECT_ROOT / "groups"))
-MODEL_FILES_DIR = PROJECT_ROOT / "models"
+MODEL_FILES_DIR = Path(os.environ.get("MODELS_DIR", PROJECT_ROOT / "models"))
 SESSION_SECRET = os.environ.get(
     "SESSION_SECRET", "development-only-change-this-session-secret"
 )
