@@ -1,10 +1,56 @@
 import csv
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import main
 from app.security import hash_password
+
+
+def test_app_loads_the_selected_environment_file(tmp_path):
+    env_file = tmp_path / ".env.prod"
+    env_file.write_text(
+        "\n".join(
+            [
+                "SESSION_SECRET=0123456789abcdef0123456789abcdef",
+                "COOKIE_SECURE=true",
+                "CORS_ORIGINS=https://viewer.example.test",
+                "USERS_FILE=/var/lib/formspace-prod/.users",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    environment = os.environ.copy()
+    for key in ("SESSION_SECRET", "COOKIE_SECURE", "CORS_ORIGINS", "USERS_FILE"):
+        environment.pop(key, None)
+    environment["APP_ENV_FILE"] = str(env_file)
+    environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os; from app import main; "
+                "assert main.SESSION_SECRET == '0123456789abcdef0123456789abcdef'; "
+                "assert main.CORS_ORIGINS == ['https://viewer.example.test']; "
+                "assert str(main.USERS_FILE) == '/var/lib/formspace-prod/.users'; "
+                "assert os.environ['COOKIE_SECURE'] == 'true'"
+            ),
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.fixture

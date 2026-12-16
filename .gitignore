@@ -6,6 +6,10 @@ frontend/dist/
 *.tsbuildinfo
 __pycache__/
 .pytest_cache/
-.users
-.env
+/.users
+/groups/
+/models/
+/.env
+/.env.dev
+/.env.prod
 .DS_Store

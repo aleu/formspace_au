@@ -21,7 +21,16 @@ from app.security import hash_password, verify_password
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-load_dotenv(PROJECT_ROOT / ".env")
+APP_ENV_FILE = os.environ.get("APP_ENV_FILE")
+if APP_ENV_FILE:
+    env_file = Path(APP_ENV_FILE)
+    if not env_file.is_file():
+        raise FileNotFoundError(f"Configured environment file does not exist: {env_file}")
+    if not os.access(env_file, os.R_OK):
+        raise PermissionError(f"Configured environment file is not readable: {env_file}")
+else:
+    env_file = PROJECT_ROOT / ".env"
+load_dotenv(env_file)
 USERS_FILE = Path(os.environ.get("USERS_FILE", PROJECT_ROOT / ".users"))
 GROUPS_DIR = Path(os.environ.get("GROUPS_DIR", PROJECT_ROOT / "groups"))
 MODEL_FILES_DIR = Path(os.environ.get("MODELS_DIR", PROJECT_ROOT / "models"))

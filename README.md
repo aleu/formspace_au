@@ -70,12 +70,95 @@ each user's group-specific model library.
 
    Only links that resolve to `.glb` files inside `models/` are served.
 
-The project root may also contain a `.env` file. Copy `.env.example` and set
-`SESSION_SECRET` to a unique random value before deployment. Set
-`COOKIE_SECURE=true` when serving over HTTPS. The default development secret
-and cookie settings are not suitable for production. The API permits the Vite
-development origin by default; configure `CORS_ORIGINS` as a comma-separated
-list of trusted origins when deploying the frontend separately.
+For direct/manual backend launches, the app loads the project-root `.env` if it
+exists. Set `SESSION_SECRET` to a unique random value and set
+`COOKIE_SECURE=true` when serving over HTTPS; the example values are not
+production secrets. The API permits the Vite development origin by default;
+configure `CORS_ORIGINS` as a comma-separated list of trusted origins when
+deploying the frontend separately. The provisioning scripts below use
+mode-specific environment files instead. For a manual dev run, use
+[`provision/dev/.env.example`](./provision/dev/.env.example) as the template for
+the project-root `.env`.
+
+## Provisioning scripts
+
+The scripts under `provision/` keep the existing Vite development workflow
+available while adding an Nginx/Uvicorn production deployment. They target
+native Ubuntu and assume the application is checked out at a path without
+spaces. Run them as the account that should own and run the backend; privileged
+system changes use `sudo`.
+
+### Development
+
+```sh
+provision/dev/build.sh
+provision/dev/setup.sh
+provision/dev/run.sh
+```
+
+Setup creates `.env.dev` from
+[`provision/dev/.env.example`](./provision/dev/.env.example) if needed, replaces
+the example session secret with a generated secret, and creates `.users`, `groups/`, and
+`models/` only when needed. It also creates the default `groups/demo/` group
+without overwriting existing group contents. The initial `.users` record is
+`admin,admin,,`; use Sign up to set the admin password. The run script starts
+the backend on `127.0.0.1:8000` and Vite on port `5173`.
+
+### Production
+
+First configure a public DNS name so it resolves to the host, then run:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y nginx certbot python3-certbot-nginx
+provision/prod/build.sh
+provision/prod/setup.sh --dry-run viewer.example.com
+provision/prod/setup.sh viewer.example.com
+provision/prod/run.sh
+```
+
+The setup dry run checks DNS resolution and validates the rendered Nginx site
+configuration without changing system files; Nginx must be installed for this
+syntax check. Actual setup ensures Nginx and Certbot are installed, creates
+`.env.prod` with a generated session secret, provisions the production data
+under `/var/lib/formspace-prod/`, installs the Nginx site and systemd API
+service, and enables Certbot renewal. Production Uvicorn listens
+only on `127.0.0.1:8001`; Nginx serves the frontend from `/var/www/formspace`
+and proxies `/api/` to it. Only ports 80 and 443 should be forwarded publicly.
+
+Forward public TCP port 80 to the Nginx host before requesting a certificate.
+To test the ACME HTTP challenge without installing a production certificate,
+run:
+
+```sh
+provision/prod/certify.sh --dry-run viewer.example.com
+```
+
+Then request and install the certificate:
+
+```sh
+CERTBOT_EMAIL=admin@example.com \
+  provision/prod/certify.sh viewer.example.com
+```
+
+`CERTBOT_EMAIL` is optional; Certbot prompts for an email if it is omitted.
+The certify script tests renewal after installation. Certbot manages the
+certificate files and renewal; do not copy private keys into the repository.
+
+The mode-specific files `.env.dev` and `.env.prod` are ignored by Git and have
+mode `0600`. The run scripts explicitly select the corresponding file through
+`APP_ENV_FILE` instead of copying either one over the project-root `.env`: a
+single shared `.env` would make simultaneously running dev and production
+depend on whichever setup ran last. Direct app launches without `APP_ENV_FILE`
+continue to load the project-root `.env`. Production data is separate from the
+dev `.users`, `groups/`, and
+`models/`, so the two backend processes do not write the same file-backed
+state. Nginx serves only the built frontend and has no access to the
+environment files or production data.
+
+The setup dry run cannot verify router forwarding or public reachability; the
+Certbot dry run checks the external ACME challenge. If the host is behind
+CGNAT, normal inbound port forwarding will not work.
 
 ## Checks
 
@@ -86,5 +169,7 @@ cd backend && ../.venv/bin/python -m pytest
 ```
 
 The API reads `.users`, group links from `groups/`, and model assets from
-`models/` in the project root by default. Override the user and group paths with
-`USERS_FILE` and `GROUPS_DIR` if needed.
+`models/` in the project root by default. Override these paths with
+`USERS_FILE`, `GROUPS_DIR`, and `MODELS_DIR` if needed. Back up the production
+users file, model assets, group links, and environment file separately from
+application releases.
