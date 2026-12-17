@@ -1,4 +1,4 @@
-import csv
+import json
 import os
 import subprocess
 import sys
@@ -9,6 +9,26 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.security import hash_password
+
+
+def write_users_json(users_file, users):
+    users_file.write_text(
+        json.dumps({"version": 1, "users": users}),
+        encoding="utf-8",
+    )
+
+
+def append_user(username, role="viewer", usergroup="", password_hash=""):
+    document = json.loads(main.USERS_FILE.read_text(encoding="utf-8"))
+    document["users"].append(
+        {
+            "username": username,
+            "role": role,
+            "usergroup": usergroup,
+            "password_hash": password_hash,
+        }
+    )
+    write_users_json(main.USERS_FILE, document["users"])
 
 
 def test_app_loads_the_selected_environment_file(tmp_path):
@@ -61,10 +81,23 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "USERS_FILE", users_file)
     monkeypatch.setattr(main, "GROUPS_DIR", groups_dir)
     monkeypatch.setattr(main, "MODEL_FILES_DIR", model_files_dir)
-    with users_file.open("w", encoding="utf-8", newline="") as file:
-        writer = csv.writer(file)
-        writer.writerow(["alice", "viewer", "design-team", hash_password("correct horse")])
-        writer.writerow(["admin", "admin", "", hash_password("admin pass")])
+    write_users_json(
+        users_file,
+        [
+            {
+                "username": "alice",
+                "role": "viewer",
+                "usergroup": "design-team",
+                "password_hash": hash_password("correct horse"),
+            },
+            {
+                "username": "admin",
+                "role": "admin",
+                "usergroup": "",
+                "password_hash": hash_password("admin pass"),
+            },
+        ],
+    )
     return TestClient(main.app)
 
 
@@ -118,6 +151,40 @@ def test_demo_models_are_available_without_users_file(client):
     assert client.get("/api/models/sample.glb").content == b"demo-glb-data"
 
 
+def test_write_users_serializes_versioned_json_and_preserves_mode(client):
+    main.USERS_FILE.chmod(0o640)
+
+    main.write_users(main.read_users())
+
+    document = json.loads(main.USERS_FILE.read_text(encoding="utf-8"))
+    assert document["version"] == 1
+    assert {record["username"] for record in document["users"]} == {"admin", "alice"}
+    assert main.USERS_FILE.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"version": 2, "users": []},
+        {"version": 1, "users": [{"username": "bad user", "role": "viewer", "usergroup": "", "password_hash": ""}]},
+        {"version": 1, "users": [{"username": "alice", "role": "owner", "usergroup": "", "password_hash": ""}]},
+        {
+            "version": 1,
+            "users": [
+                {"username": "alice", "role": "viewer", "usergroup": "", "password_hash": ""},
+                {"username": "alice", "role": "admin", "usergroup": "", "password_hash": ""},
+            ],
+        },
+        {"version": 1, "users": [{"username": "alice", "role": "viewer", "usergroup": ""}]},
+    ],
+)
+def test_read_users_rejects_malformed_json_records(client, document):
+    main.USERS_FILE.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(main.HTTPException):
+        main.read_users()
+
+
 def test_group_cannot_reference_models_outside_model_files_dir(client, tmp_path):
     outside_model = tmp_path / "private.glb"
     outside_model.write_bytes(b"private-data")
@@ -140,17 +207,8 @@ def test_login_rejects_bad_password_and_traversal(client):
     assert client.get("/api/models/%2e%2e%2f.users").status_code == 404
 
 
-@pytest.mark.parametrize(
-    "record",
-    [
-        ["bob", "viewer"],
-        ["bob", "viewer", ""],
-        ["bob", "viewer", "", ""],
-    ],
-)
-def test_signup_supports_provisioned_users_without_a_group(client, record):
-    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(record)
+def test_signup_supports_provisioned_users_without_a_group(client):
+    append_user("bob")
 
     response = client.post(
         "/api/auth/signup",
@@ -177,8 +235,7 @@ def test_signup_supports_provisioned_users_without_a_group(client, record):
 
 
 def test_signup_sets_password_for_provisioned_user_and_signs_in(client):
-    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(["bob", "viewer", "research"])
+    append_user("bob", usergroup="research")
     (main.GROUPS_DIR / "research").mkdir(parents=True)
 
     response = client.post(
@@ -204,8 +261,7 @@ def test_signup_sets_password_for_provisioned_user_and_signs_in(client):
 
 
 def test_role_only_admin_provision_has_no_group(client):
-    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(["first.admin", "admin"])
+    append_user("first.admin", role="admin")
 
     assert main.read_users()["first.admin"] == main.AccountRecord(
         role="admin",
@@ -237,8 +293,7 @@ def test_signup_rejects_unprovisioned_user_and_existing_password(client):
 
 
 def test_signup_rejects_password_confirmation_mismatch(client):
-    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(["bob", "research"])
+    append_user("bob", usergroup="research")
 
     response = client.post(
         "/api/auth/signup",
@@ -314,8 +369,7 @@ def test_admin_provisions_and_group_removal_clears_user_membership(client):
 
 
 def test_admin_signup_keeps_provisioned_role_and_empty_group(client):
-    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(["first.admin", "admin", "", ""])
+    append_user("first.admin", role="admin")
 
     response = client.post(
         "/api/auth/signup",
@@ -344,10 +398,7 @@ def test_admin_cannot_remove_or_demote_self_or_last_admin(client):
 
 
 def test_admin_can_demote_or_remove_another_admin_without_locking_out(client):
-    with main.USERS_FILE.open("a", encoding="utf-8", newline="") as file:
-        csv.writer(file).writerow(
-            ["other-admin", "admin", "", hash_password("other pass")]
-        )
+    append_user("other-admin", role="admin", password_hash=hash_password("other pass"))
     (main.GROUPS_DIR / "design-team").mkdir(parents=True)
     sign_in_admin(client)
 

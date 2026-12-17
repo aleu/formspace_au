@@ -1,14 +1,13 @@
-import csv
+import json
 import logging
 import os
 import re
 import shutil
 import tempfile
 import threading
-from dataclasses import dataclass
 from pathlib import Path
 from stat import S_IMODE
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +17,14 @@ from starlette.middleware.sessions import SessionMiddleware
 from dotenv import load_dotenv
 
 from app.security import hash_password, verify_password
+from app.user_storage import (
+    AccountRecord,
+    GROUP_PATTERN,
+    USERNAME_PATTERN,
+    UserRole,
+    parse_users_document,
+    write_users_document,
+)
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -42,11 +49,8 @@ CORS_ORIGINS = [
     for origin in os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
     if origin.strip()
 ]
-GROUP_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
-USERNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 MODEL_NAME_PATTERN = re.compile(r"[^/\\]+\.glb\Z", re.IGNORECASE)
 MAX_MODEL_SIZE = 500 * 1024 * 1024
-UserRole = Literal["admin", "viewer"]
 USERS_LOCK = threading.RLock()
 MODEL_FILES_LOCK = threading.RLock()
 
@@ -83,13 +87,6 @@ class User(BaseModel):
     usergroup: str
 
 
-@dataclass(frozen=True)
-class AccountRecord:
-    role: UserRole
-    usergroup: str
-    password_hash: str
-
-
 class UserProvisionRequest(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     role: UserRole = "viewer"
@@ -123,66 +120,22 @@ class ManagedModel(BaseModel):
 
 
 def read_users() -> dict[str, AccountRecord]:
-    users: dict[str, AccountRecord] = {}
     try:
-        with USERS_FILE.open("r", encoding="utf-8", newline="") as file:
-            for row in csv.reader(file):
-                if not row or (len(row) == 1 and not row[0].strip()):
-                    continue
-                if len(row) not in (2, 3, 4):
-                    raise HTTPException(
-                        status_code=500,
-                        detail="The .users file contains a row with an invalid format.",
-                    )
-                values = [value.strip() for value in row]
-                if values[:4] == ["username", "role", "usergroup", "password_hash"]:
-                    continue
-                if values[:2] == ["username", "usergroup"]:
-                    continue
-                if len(values) == 4:
-                    username, role_value, usergroup, password_hash = values
-                elif len(values) == 3 and values[1] in ("admin", "viewer") and not values[2].startswith("scrypt$"):
-                    username, role_value, usergroup = values
-                    password_hash = ""
-                elif len(values) == 3:
-                    username, usergroup, password_hash = values
-                    role_value = "viewer"
-                else:
-                    password_hash = ""
-                    username, second_value = values
-                    if second_value in ("admin", "viewer"):
-                        role_value = second_value
-                        usergroup = ""
-                    else:
-                        role_value = "viewer"
-                        usergroup = second_value
-                if role_value not in ("admin", "viewer"):
-                    raise HTTPException(
-                        status_code=500,
-                        detail="The .users file contains an invalid role.",
-                    )
-                role: UserRole = "admin" if role_value == "admin" else "viewer"
-                valid_group = not usergroup or bool(GROUP_PATTERN.fullmatch(usergroup))
-                if not username or not USERNAME_PATTERN.fullmatch(username) or not valid_group:
-                    raise HTTPException(
-                        status_code=500,
-                        detail="The .users file contains an invalid username or usergroup.",
-                    )
-                if username in users:
-                    raise HTTPException(
-                        status_code=500,
-                        detail="The .users file contains a duplicate username.",
-                    )
-                users[username] = AccountRecord(role, usergroup, password_hash)
+        with USERS_FILE.open("r", encoding="utf-8") as file:
+            return parse_users_document(json.load(file))
     except FileNotFoundError as error:
         raise HTTPException(
             status_code=503,
             detail="No .users file is configured. Create one in the project root.",
         ) from error
-    except (OSError, UnicodeError, csv.Error) as error:
+    except json.JSONDecodeError as error:
         logger.exception("Could not read the configured users file")
         raise HTTPException(status_code=500, detail="Could not read the .users file.") from error
-    return users
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+    except (OSError, UnicodeError) as error:
+        logger.exception("Could not read the configured users file")
+        raise HTTPException(status_code=500, detail="Could not read the .users file.") from error
 
 
 def write_users(users: dict[str, AccountRecord]) -> None:
@@ -192,16 +145,11 @@ def write_users(users: dict[str, AccountRecord]) -> None:
         with tempfile.NamedTemporaryFile(
             "w",
             encoding="utf-8",
-            newline="",
             dir=USERS_FILE.parent,
             delete=False,
         ) as file:
             temporary_path = Path(file.name)
-            writer = csv.writer(file)
-            for username, account in users.items():
-                writer.writerow(
-                    [username, account.role, account.usergroup, account.password_hash]
-                )
+            write_users_document(file, users)
         os.chmod(temporary_path, file_mode)
         os.replace(temporary_path, USERS_FILE)
     except OSError as error:

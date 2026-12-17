@@ -20,12 +20,13 @@ mkdir -p "$PROJECT_ROOT/groups" "$PROJECT_ROOT/models"
   die "The demo group path must be a real directory, not a symlink."
 mkdir -p "$PROJECT_ROOT/groups/demo"
 chmod 750 "$PROJECT_ROOT/groups" "$PROJECT_ROOT/groups/demo" "$PROJECT_ROOT/models"
-ensure_admin_file "$PROJECT_ROOT/.users"
 
 if [[ ! -x "$PROJECT_ROOT/.venv/bin/python" ]]; then
   python3 -m venv "$PROJECT_ROOT/.venv"
 fi
 "$PROJECT_ROOT/.venv/bin/python" -m pip install -r "$PROJECT_ROOT/backend/requirements-dev.txt"
+ensure_admin_file "$PROJECT_ROOT/.users"
+validate_users_file "$PROJECT_ROOT/.venv/bin/python" "$PROJECT_ROOT/.users"
 
 printf 'Development environment is ready.\n'
 printf 'Environment: %s\n' "$DEV_ENV"

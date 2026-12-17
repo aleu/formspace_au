@@ -7,7 +7,7 @@ each user's group-specific model library.
 ## Requirements
 
 - Python 3.10+
-- Node.js 20+
+- Node.js 20+ with npm
 
 ## Run locally
 
@@ -30,14 +30,26 @@ each user's group-specific model library.
    The frontend is at `http://localhost:5173`; the API is at
    `http://localhost:8000`.
 
-3. Create a `.users` file in the project root. Rows may use the full format
-   `username,role,usergroup,password_hash` or a reduced provisioning format.
-   The role-only row `studio-admin,admin` provisions an administrator without a
-   group; optional trailing empty fields are also accepted:
+3. Create a version 1 JSON `.users` file in the project root:
 
-   ```csv
-   studio-admin,admin
-   alice,viewer,
+   ```json
+   {
+     "version": 1,
+     "users": [
+       {
+         "username": "studio-admin",
+         "role": "admin",
+         "usergroup": "",
+         "password_hash": ""
+       },
+       {
+         "username": "alice",
+         "role": "viewer",
+         "usergroup": "design-team",
+         "password_hash": ""
+       }
+     ]
+   }
    ```
 
    Users may have no group membership. The administrator can set a password
@@ -49,10 +61,15 @@ each user's group-specific model library.
    ../.venv/bin/python -m app.hash_password
    ```
 
-   Add the printed hash to a CSV row, for example:
+   Add the printed hash to the user's `password_hash` field, for example:
 
-   ```csv
-   alice,viewer,design-team,scrypt$generated-salt$generated-hash
+   ```json
+   {
+     "username": "alice",
+     "role": "viewer",
+     "usergroup": "design-team",
+     "password_hash": "scrypt$generated-salt$generated-hash"
+   }
    ```
 
    Users can only sign up if a row for them is already provisioned with an empty
@@ -100,9 +117,9 @@ Setup creates `.env.dev` from
 [`provision/dev/.env.example`](./provision/dev/.env.example) if needed, replaces
 the example session secret with a generated secret, and creates `.users`, `groups/`, and
 `models/` only when needed. It also creates the default `groups/demo/` group
-without overwriting existing group contents. The initial `.users` record is
-`admin,admin,,`; use Sign up to set the admin password. The run script starts
-the backend on `127.0.0.1:8000` and Vite on port `5173`.
+without overwriting existing group contents. The initial JSON `.users` record
+provisions `admin` as an administrator with no password; use Sign up to set it.
+The run script starts the backend on `127.0.0.1:8000` and Vite on port `5173`.
 
 ### Production
 

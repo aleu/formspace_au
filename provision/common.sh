@@ -56,12 +56,34 @@ ensure_admin_file() {
   local users_file="$1"
 
   if [[ ! -e "$users_file" ]]; then
-    (umask 077; printf 'admin,admin,,\n' > "$users_file")
+    (umask 077; printf '{\n  "version": 1,\n  "users": [\n    {\n      "username": "admin",\n      "role": "admin",\n      "usergroup": "",\n      "password_hash": ""\n    }\n  ]\n}\n' > "$users_file")
   fi
 
   [[ -f "$users_file" && ! -L "$users_file" ]] ||
     die "Expected a regular users file: $users_file"
   chmod 600 "$users_file"
+}
+
+validate_users_file() {
+  local python_executable="$1"
+  local users_file="$2"
+
+  if ! PYTHONPATH="$PROJECT_ROOT/backend" "$python_executable" - "$users_file" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from app.user_storage import parse_users_document
+
+try:
+    with Path(sys.argv[1]).open("r", encoding="utf-8") as file:
+        parse_users_document(json.load(file))
+except (OSError, UnicodeError, ValueError):
+    sys.exit(1)
+PY
+  then
+    die "$users_file must be a valid version 1 JSON users file."
+  fi
 }
 
 render_nginx_site() {

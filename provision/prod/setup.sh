@@ -85,6 +85,7 @@ sudo find "$data_root" -type d -exec chown "$service_user:$service_group" {} + \
 sudo find "$data_root" -type f -exec chown "$service_user:$service_group" {} + \
   -exec chmod 0640 {} +
 ensure_admin_file "$data_root/.users"
+validate_users_file "$PROJECT_ROOT/.venv/bin/python" "$data_root/.users"
 sudo install -d -o root -g root -m 0755 /var/www/formspace
 
 site_available=/etc/nginx/sites-available/formspace
