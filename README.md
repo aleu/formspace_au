@@ -105,6 +105,20 @@ native Ubuntu and assume the application is checked out at a path without
 spaces. Run them as the account that should own and run the backend; privileged
 system changes use `sudo`.
 
+### Shared Ubuntu prerequisites
+
+On a fresh Ubuntu installation, run this once before the development or
+production build/setup steps:
+
+```sh
+provision/setup_env.sh
+```
+
+It installs Node.js 22 with npm, Python 3 with pip and venv support, and the
+packages needed to configure the NodeSource repository. The script uses `sudo`
+for package installation. The NodeSource repository setup script is downloaded
+from NodeSource and run with elevated privileges.
+
 ### Development
 
 ```sh
