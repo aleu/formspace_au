@@ -133,6 +133,10 @@ the example session secret with a generated secret, and creates `.users`, `group
 `models/` only when needed. It also creates the default `groups/demo/` group
 without overwriting existing group contents. The initial JSON `.users` record
 provisions `admin` as an administrator with no password; use Sign up to set it.
+The example environment file is copied only when `.env.dev` does not already
+exist. For an existing setup, edit `.env.dev` directly. The setup script honors
+`USERS_FILE`, `GROUPS_DIR`, and `MODELS_DIR` from that file when creating and
+validating the data files and directories.
 The run script starts the backend on `127.0.0.1:8000` and Vite on port `5173`.
 
 ### Production

@@ -55,13 +55,49 @@ ensure_session_secret() {
 ensure_admin_file() {
   local users_file="$1"
 
+  [[ ! -L "$users_file" ]] ||
+    die "The users file must not be a symlink: $users_file"
+
   if [[ ! -e "$users_file" ]]; then
+    mkdir -p "$(dirname -- "$users_file")"
     (umask 077; printf '{\n  "version": 1,\n  "users": [\n    {\n      "username": "admin",\n      "role": "admin",\n      "usergroup": "",\n      "password_hash": ""\n    }\n  ]\n}\n' > "$users_file")
   fi
 
   [[ -f "$users_file" && ! -L "$users_file" ]] ||
     die "Expected a regular users file: $users_file"
   chmod 600 "$users_file"
+}
+
+resolve_data_paths() {
+  local env_file="$1"
+  local python_executable="$2"
+
+  PYTHONPATH="$PROJECT_ROOT/backend" "$python_executable" - "$env_file" "$PROJECT_ROOT" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+env_file = Path(sys.argv[1])
+project_root = Path(sys.argv[2])
+configured = dotenv_values(env_file)
+
+for key, default in (
+    ("USERS_FILE", project_root / ".users"),
+    ("GROUPS_DIR", project_root / "groups"),
+    ("MODELS_DIR", project_root / "models"),
+):
+    value = os.environ.get(key, configured.get(key))
+    if value is None:
+        value = str(default)
+    if not value:
+        raise SystemExit(f"{key} must not be empty in {env_file}.")
+    path = Path(value)
+    if not path.is_absolute():
+        path = project_root / "backend" / path
+    print(path)
+PY
 }
 
 validate_users_file() {
