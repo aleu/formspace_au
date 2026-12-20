@@ -71,8 +71,10 @@ ensure_admin_file() {
 resolve_data_paths() {
   local env_file="$1"
   local python_executable="$2"
+  local use_process_environment="${3:-true}"
 
-  PYTHONPATH="$PROJECT_ROOT/backend" "$python_executable" - "$env_file" "$PROJECT_ROOT" <<'PY'
+  PYTHONPATH="$PROJECT_ROOT/backend" "$python_executable" - \
+    "$env_file" "$PROJECT_ROOT" "$use_process_environment" <<'PY'
 import os
 import sys
 from pathlib import Path
@@ -81,6 +83,7 @@ from dotenv import dotenv_values
 
 env_file = Path(sys.argv[1])
 project_root = Path(sys.argv[2])
+use_process_environment = sys.argv[3] == "true"
 configured = dotenv_values(env_file)
 
 for key, default in (
@@ -88,7 +91,9 @@ for key, default in (
     ("GROUPS_DIR", project_root / "groups"),
     ("MODELS_DIR", project_root / "models"),
 ):
-    value = os.environ.get(key, configured.get(key))
+    value = configured.get(key)
+    if use_process_environment:
+        value = os.environ.get(key, value)
     if value is None:
         value = str(default)
     if not value:
@@ -98,6 +103,24 @@ for key, default in (
         path = project_root / "backend" / path
     print(path)
 PY
+}
+
+validate_data_directory() {
+  local path="$1"
+  local canonical_path
+
+  canonical_path="$(realpath -m -- "$path")" ||
+    die "Could not resolve data directory: $path"
+  [[ "$canonical_path" != "/" ]] ||
+    die "Refusing to use the filesystem root as an application data directory."
+  case "$canonical_path" in
+    /bin|/boot|/dev|/etc|/home|/lib|/lib64|/media|/mnt|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var)
+      die "Refusing to use a system root as an application data directory: $path"
+      ;;
+  esac
+  [[ "$PROJECT_ROOT" != "$canonical_path" &&
+    "$PROJECT_ROOT" != "$canonical_path/"* ]] ||
+    die "Refusing to use the project root or one of its parent directories as application data: $path"
 }
 
 validate_users_file() {

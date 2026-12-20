@@ -27,6 +27,8 @@ USERS_FILE="${data_paths[0]}"
 GROUPS_DIR="${data_paths[1]}"
 MODELS_DIR="${data_paths[2]}"
 
+validate_data_directory "$GROUPS_DIR"
+validate_data_directory "$MODELS_DIR"
 mkdir -p "$GROUPS_DIR" "$MODELS_DIR"
 [[ ! -L "$GROUPS_DIR" && ! -L "$MODELS_DIR" ]] ||
   die "The groups and models paths must be real directories, not symlinks."

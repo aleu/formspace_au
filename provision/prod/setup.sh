@@ -73,19 +73,40 @@ ensure_session_secret "$PROD_ENV"
 
 service_user="$(id -un)"
 service_group="$(id -gn)"
-data_root=/var/lib/formspace-prod
-for data_path in "$data_root" "$data_root/groups" "$data_root/groups/demo" "$data_root/models"; do
+mapfile -t data_paths < <(
+  resolve_data_paths "$PROD_ENV" "$PROJECT_ROOT/.venv/bin/python" false
+)
+[[ "${#data_paths[@]}" -eq 3 ]] ||
+  die "Could not resolve USERS_FILE, GROUPS_DIR, and MODELS_DIR from $PROD_ENV."
+USERS_FILE="${data_paths[0]}"
+GROUPS_DIR="${data_paths[1]}"
+MODELS_DIR="${data_paths[2]}"
+users_dir="$(dirname -- "$USERS_FILE")"
+
+validate_data_directory "$users_dir"
+validate_data_directory "$GROUPS_DIR"
+validate_data_directory "$MODELS_DIR"
+for data_path in "$users_dir" "$GROUPS_DIR" "$GROUPS_DIR/demo" "$MODELS_DIR"; do
   sudo test ! -L "$data_path" ||
     die "Production data paths must be real directories, not symlinks: $data_path"
 done
 sudo install -d -o "$service_user" -g "$service_group" -m 0750 \
-  "$data_root" "$data_root/groups" "$data_root/groups/demo" "$data_root/models"
-sudo find "$data_root" -type d -exec chown "$service_user:$service_group" {} + \
+  "$users_dir" "$GROUPS_DIR" "$GROUPS_DIR/demo" "$MODELS_DIR"
+sudo find "$GROUPS_DIR" "$MODELS_DIR" -type d \
+  -exec chown "$service_user:$service_group" {} + \
   -exec chmod 0750 {} +
-sudo find "$data_root" -type f -exec chown "$service_user:$service_group" {} + \
+sudo find "$GROUPS_DIR" "$MODELS_DIR" -type f \
+  -exec chown "$service_user:$service_group" {} + \
   -exec chmod 0640 {} +
-ensure_admin_file "$data_root/.users"
-validate_users_file "$PROJECT_ROOT/.venv/bin/python" "$data_root/.users"
+sudo test ! -L "$USERS_FILE" ||
+  die "The production users file must not be a symlink: $USERS_FILE"
+if sudo test -e "$USERS_FILE"; then
+  sudo test -f "$USERS_FILE" ||
+    die "Expected a regular production users file: $USERS_FILE"
+  sudo chown "$service_user:$service_group" "$USERS_FILE"
+fi
+ensure_admin_file "$USERS_FILE"
+validate_users_file "$PROJECT_ROOT/.venv/bin/python" "$USERS_FILE"
 sudo install -d -o root -g root -m 0755 /var/www/formspace
 
 site_available=/etc/nginx/sites-available/formspace
@@ -152,4 +173,6 @@ fi
 printf 'Production setup complete for https://%s (HTTP until a certificate is installed).\n' \
   "$server_name"
 printf 'Environment: %s (mode 0600)\n' "$PROD_ENV"
-printf 'Backend data: %s\n' "$data_root"
+printf 'Users file: %s\n' "$USERS_FILE"
+printf 'Groups directory: %s\n' "$GROUPS_DIR"
+printf 'Models directory: %s\n' "$MODELS_DIR"

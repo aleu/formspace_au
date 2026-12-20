@@ -160,6 +160,10 @@ under `/var/lib/formspace-prod/`, installs the Nginx site and systemd API
 service, and enables Certbot renewal. Production Uvicorn listens
 only on `127.0.0.1:8001`; Nginx serves the frontend from `/var/www/formspace`
 and proxies `/api/` to it. Only ports 80 and 443 should be forwarded publicly.
+Production setup reads `USERS_FILE`, `GROUPS_DIR`, and `MODELS_DIR` from
+`.env.prod` when provisioning the data paths. If changing these from their
+defaults, update `.env.prod` before running setup. Existing users-file contents
+are preserved.
 
 Forward public TCP port 80 to the Nginx host before requesting a certificate.
 To test the ACME HTTP challenge without installing a production certificate,
