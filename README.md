@@ -111,6 +111,9 @@ On a fresh Ubuntu installation, run this once before the development or
 production build/setup steps:
 
 ```sh
+cd
+git clone https://github.com/aleu/formspace_au.git
+cd formspace_au
 provision/setup_env.sh
 ```
 
