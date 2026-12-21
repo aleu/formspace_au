@@ -13,6 +13,7 @@ import {
   Box,
   Check,
   ChevronDown,
+  ChevronLeft,
   CircleHelp,
   FileBox,
   FolderOpen,
@@ -109,6 +110,7 @@ function App() {
   const [showGrid, setShowGrid] = useState(DEFAULT_SHOW_GRID);
   const [isLightingOpen, setIsLightingOpen] = useState(false);
   const [isManagementOpen, setIsManagementOpen] = useState(false);
+  const [isLibraryCollapsed, setIsLibraryCollapsed] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -385,92 +387,109 @@ function App() {
         />
       ) : (
       <div className="workspace">
-        <aside className="sidebar">
+        <aside className={`sidebar ${isLibraryCollapsed ? "sidebar-collapsed" : ""}`}>
           <div className="section-label">YOUR SPACE</div>
           <div className="library-heading">
             <div className="library-title">
-              <FolderOpen size={16} />
+              <FolderOpen aria-hidden="true" size={16} />
               <span>Model library</span>
             </div>
             <span className="count-badge">
               {isLoading || isLoadingModels ? "—" : models.length}
             </span>
-          </div>
-          <div className="sidebar-rule" />
-          {isLoading || isLoadingModels ? (
-            <div className="inline-loading">
-              <LoaderCircle className="spin" size={15} /> Loading {user ? "library" : "demo models"}
-            </div>
-          ) : models.length ? (
-            <div className="model-list">
-              {models.map((model) => {
-                const active = selected?.name === model.name && !selected.local;
-                return (
-                  <button
-                    className={`model-row ${active ? "active" : ""}`}
-                    key={model.name}
-                    onClick={() => selectLibraryModel(model)}
-                  >
-                    <span className="file-icon"><Box size={15} /></span>
-                    <span className="model-name">{model.name.replace(/\.glb$/i, "")}</span>
-                    <span className="file-ext">GLB</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : !user ? (
-            <div className="library-empty">
-              <div className="empty-icon"><FileBox size={19} /></div>
-              <p>No demo models yet</p>
-              <span>Add .glb files to the demo folder.</span>
-              <button className="text-button" onClick={() => setIsSigningIn(true)}>
-                Sign in <span aria-hidden="true">→</span>
-              </button>
-            </div>
-          ) : (
-            <div className="library-empty compact-empty">
-              <div className="empty-icon"><Box size={18} /></div>
-              <p>No models yet</p>
-              <span>Add .glb files to your group library.</span>
-            </div>
-          )}
-
-          <div className="sidebar-bottom">
-            <button className="upload-card" onClick={() => fileInput.current?.click()}>
-              <span className="upload-icon"><Upload size={16} /></span>
-              <span className="upload-copy">
-                <strong>Open a local file</strong>
-                <small>Preview a .glb from your device</small>
-              </span>
-              <Upload className="upload-arrow" size={14} />
+            <button
+              aria-controls="model-library-content"
+              aria-expanded={!isLibraryCollapsed}
+              aria-label={`${isLibraryCollapsed ? "Expand" : "Collapse"} model library`}
+              className="library-toggle"
+              onClick={() => setIsLibraryCollapsed((collapsed) => !collapsed)}
+              title={`${isLibraryCollapsed ? "Expand" : "Collapse"} model library`}
+              type="button"
+            >
+              <ChevronLeft aria-hidden="true" size={16} />
             </button>
-            <input
-              accept=".glb,model/gltf-binary"
-              className="visually-hidden"
-              onChange={chooseLocalFile}
-              ref={fileInput}
-              type="file"
-            />
-            {selected?.local && (
-              <div className="local-selection">
-                <span className="local-dot" />
-                <span title={selected.name}>{selected.name}</span>
-                <button
-                  className="mini-close"
-                  onClick={() => {
-                    if (localUrl.current) URL.revokeObjectURL(localUrl.current);
-                    localUrl.current = null;
-                    setSelected(null);
-                  }}
-                  aria-label="Close local model"
-                >
-                  <X size={13} />
+          </div>
+          <div
+            className="library-content"
+            hidden={isLibraryCollapsed}
+            id="model-library-content"
+          >
+            <div className="sidebar-rule" />
+            {isLoading || isLoadingModels ? (
+              <div className="inline-loading">
+                <LoaderCircle className="spin" size={15} /> Loading {user ? "library" : "demo models"}
+              </div>
+            ) : models.length ? (
+              <div className="model-list">
+                {models.map((model) => {
+                  const active = selected?.name === model.name && !selected.local;
+                  return (
+                    <button
+                      className={`model-row ${active ? "active" : ""}`}
+                      key={model.name}
+                      onClick={() => selectLibraryModel(model)}
+                    >
+                      <span className="file-icon"><Box size={15} /></span>
+                      <span className="model-name">{model.name.replace(/\.glb$/i, "")}</span>
+                      <span className="file-ext">GLB</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : !user ? (
+              <div className="library-empty">
+                <div className="empty-icon"><FileBox size={19} /></div>
+                <p>No demo models yet</p>
+                <span>Add .glb files to the demo folder.</span>
+                <button className="text-button" onClick={() => setIsSigningIn(true)}>
+                  Sign in <span aria-hidden="true">→</span>
                 </button>
               </div>
+            ) : (
+              <div className="library-empty compact-empty">
+                <div className="empty-icon"><Box size={18} /></div>
+                <p>No models yet</p>
+                <span>Add .glb files to your group library.</span>
+              </div>
             )}
-            <div className="sidebar-footer">
-              <CircleHelp size={15} />
-              <span>Drag to orbit <i>·</i> Scroll to zoom</span>
+
+            <div className="sidebar-bottom">
+              <button className="upload-card" onClick={() => fileInput.current?.click()}>
+                <span className="upload-icon"><Upload size={16} /></span>
+                <span className="upload-copy">
+                  <strong>Open a local file</strong>
+                  <small>Preview a .glb from your device</small>
+                </span>
+                <Upload className="upload-arrow" size={14} />
+              </button>
+              <input
+                accept=".glb,model/gltf-binary"
+                className="visually-hidden"
+                onChange={chooseLocalFile}
+                ref={fileInput}
+                type="file"
+              />
+              {selected?.local && (
+                <div className="local-selection">
+                  <span className="local-dot" />
+                  <span title={selected.name}>{selected.name}</span>
+                  <button
+                    className="mini-close"
+                    onClick={() => {
+                      if (localUrl.current) URL.revokeObjectURL(localUrl.current);
+                      localUrl.current = null;
+                      setSelected(null);
+                    }}
+                    aria-label="Close local model"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+              <div className="sidebar-footer">
+                <CircleHelp size={15} />
+                <span>Drag to orbit <i>·</i> Scroll to zoom</span>
+              </div>
             </div>
           </div>
         </aside>
