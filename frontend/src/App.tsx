@@ -20,6 +20,7 @@ import {
   LoaderCircle,
   LogOut,
   Maximize2,
+  Minimize2,
   MousePointer2,
   RotateCcw,
   Sun,
@@ -111,6 +112,7 @@ function App() {
   const [isLightingOpen, setIsLightingOpen] = useState(false);
   const [isManagementOpen, setIsManagementOpen] = useState(false);
   const [isLibraryCollapsed, setIsLibraryCollapsed] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -148,6 +150,29 @@ function App() {
   useEffect(() => {
     setIsManagementOpen(user?.role === "admin");
   }, [user]);
+
+  useEffect(() => {
+    function updateFullscreenState() {
+      setIsFullscreen(document.fullscreenElement !== null);
+    }
+
+    document.addEventListener("fullscreenchange", updateFullscreenState);
+    updateFullscreenState();
+    return () =>
+      document.removeEventListener("fullscreenchange", updateFullscreenState);
+  }, []);
+
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  }
 
   function chooseLocalFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -657,11 +682,11 @@ function App() {
                 </button>
                 <button
                   className="icon-button tool-button"
-                  onClick={() => document.documentElement.requestFullscreen?.()}
-                  title="Fullscreen"
-                  aria-label="Fullscreen"
+                  onClick={toggleFullscreen}
+                  title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                  aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
                 >
-                  <Maximize2 size={15} />
+                  {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
                 </button>
               </div>
             </div>
