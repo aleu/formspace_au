@@ -74,7 +74,7 @@ sudo install -o root -g root -m 0600 \
   "$certificate_directory/staging.key" /etc/formspace-staging/tls/staging.key
 
 sed "s/__STAGING_IP__/$staging_ip/g" "$SCRIPT_DIR/nginx.cfg" > "$rendered_site"
-if ! validate_nginx_candidate "$rendered_site"; then
+if ! validate_nginx_candidate "$rendered_site" true; then
   die "The generated staging Nginx site configuration did not validate."
 fi
 

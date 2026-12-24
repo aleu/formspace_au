@@ -155,10 +155,14 @@ render_nginx_site() {
 
 validate_nginx_candidate() {
   local site_file="$1"
+  local run_as_root="${2:-false}"
   local main_config
   local status
 
   require_commands nginx
+  if [[ "$run_as_root" == true ]]; then
+    require_commands sudo
+  fi
   [[ -f /etc/nginx/mime.types ]] ||
     die "Nginx mime.types is missing; install Nginx before validating the site."
 
@@ -178,7 +182,13 @@ http {
 }
 EOF
 
-  if nginx -t -q -c "$main_config"; then
+  if [[ "$run_as_root" == true ]]; then
+    if sudo nginx -t -q -c "$main_config"; then
+      status=0
+    else
+      status=$?
+    fi
+  elif nginx -t -q -c "$main_config"; then
     status=0
   else
     status=$?
