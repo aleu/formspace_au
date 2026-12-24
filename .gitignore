@@ -13,4 +13,5 @@ __pycache__/
 /.env
 /.env.dev
 /.env.prod
+/.env.staging
 .DS_Store

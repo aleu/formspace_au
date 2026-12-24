@@ -100,15 +100,15 @@ the project-root `.env`.
 ## Provisioning scripts
 
 The scripts under `provision/` keep the existing Vite development workflow
-available while adding an Nginx/Uvicorn production deployment. They target
-native Ubuntu and assume the application is checked out at a path without
-spaces. Run them as the account that should own and run the backend; privileged
-system changes use `sudo`.
+available alongside Nginx/Uvicorn staging and production deployments. They
+target native Ubuntu and assume the application is checked out at a path
+without spaces. Run them as the account that should own and run the backend;
+privileged system changes use `sudo`.
 
 ### Shared Ubuntu prerequisites
 
-On a fresh Ubuntu installation, run this once before the development or
-production build/setup steps:
+On a fresh Ubuntu installation, run this once before the development, staging,
+or production build/setup steps:
 
 ```sh
 cd
@@ -187,16 +187,42 @@ CERTBOT_EMAIL=admin@example.com \
 The certify script tests renewal after installation. Certbot manages the
 certificate files and renewal; do not copy private keys into the repository.
 
-The mode-specific files `.env.dev` and `.env.prod` are ignored by Git and have
-mode `0600`. The run scripts explicitly select the corresponding file through
-`APP_ENV_FILE` instead of copying either one over the project-root `.env`: a
-single shared `.env` would make simultaneously running dev and production
-depend on whichever setup ran last. Direct app launches without `APP_ENV_FILE`
-continue to load the project-root `.env`. Production data is separate from the
-dev `.users`, `groups/`, and
-`models/`, so the two backend processes do not write the same file-backed
-state. Nginx serves only the built frontend and has no access to the
-environment files or production data.
+### Staging
+
+Staging mirrors the production static-frontend/Nginx/localhost-only API design,
+but uses a private local CA instead of a publicly trusted certificate. Pass the
+Ubuntu host's IPv4 address as the staging address:
+
+```sh
+provision/staging/build.sh
+provision/staging/setup.sh 203.0.113.10
+provision/staging/run.sh
+```
+
+Replace `203.0.113.10` with the address clients will use. Setup installs
+`mkcert` and `libnss3-tools`, creates and trusts a local CA for the current
+Ubuntu user, then issues a certificate valid for `localhost`, `127.0.0.1`, and
+the configured address. Open `https://localhost`, `https://127.0.0.1`, or
+`https://<staging-ip>`. HTTP on port 80 redirects to HTTPS on port 443. Allow
+or forward TCP port 443 (and port 80 if the redirect is needed); do not expose
+the staging API port 8002.
+
+Only Uvicorn's staging API listens locally, on `127.0.0.1:8002`; Nginx serves
+the static frontend from `/var/www/formspace-staging` and proxies `/api/` to
+that API. Staging uses a separate systemd service and `/mnt/formspace_data/`-
+same as production. The generated certificate and private key are stored under
+`/etc/formspace-staging/tls/`. For browsers on other devices, install/trust the public `rootCA.pem` from the path printed by setup; never copy or share
+`rootCA-key.pem`.
+
+The mode-specific files `.env.dev`, `.env.prod`, and `.env.staging` are ignored
+by Git and have mode `0600`. Each run script selects its environment through
+`APP_ENV_FILE` instead of copying a mode-specific file over the project-root
+`.env`; this allows dev, staging, and production to run independently. Direct
+app launches without `APP_ENV_FILE` continue to load the project-root `.env`.
+Staging data is separate from both development and production data, so the
+backend processes do not write to the same file-backed state. Nginx serves
+only built frontends and does not read the environment files or application
+data.
 
 The setup dry run cannot verify router forwarding or public reachability; the
 Certbot dry run checks the external ACME challenge. If the host is behind
