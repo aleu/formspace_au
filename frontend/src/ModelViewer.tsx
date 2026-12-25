@@ -163,6 +163,7 @@ export default function ModelViewer({
       dpr={[1, 1.75]}
       gl={{ antialias: true, alpha: false }}
       shadows
+      style={{ position: "absolute", inset: 0, width: "auto", height: "auto" }}
     >
       <color attach="background" args={["#171a19"]} />
       <ambientLight intensity={1.2} />
