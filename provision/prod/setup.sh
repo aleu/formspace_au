@@ -26,13 +26,13 @@ trap cleanup EXIT
 
 server_name="$1"
 validate_server_name "$server_name"
-require_commands getent mktemp sed
+require_commands getent mktemp sed sudo
 require_resolvable_name "$server_name"
 
 if [[ "$dry_run" == true ]]; then
   rendered_site="$(mktemp)"
   render_nginx_site "$server_name" "$rendered_site"
-  if ! validate_nginx_candidate "$rendered_site"; then
+  if ! validate_nginx_candidate "$rendered_site" true; then
     die "The generated Nginx site configuration did not validate."
   fi
   printf 'Dry run passed: DNS resolves and the generated Nginx site config is valid.\n'
@@ -50,7 +50,7 @@ sudo apt-get install -y nginx certbot python3-certbot-nginx
 
 rendered_site="$(mktemp)"
 render_nginx_site "$server_name" "$rendered_site"
-if ! validate_nginx_candidate "$rendered_site"; then
+if ! validate_nginx_candidate "$rendered_site" true; then
   die "The generated Nginx site configuration did not validate."
 fi
 

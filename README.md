@@ -156,8 +156,9 @@ provision/prod/run.sh
 ```
 
 The setup dry run checks DNS resolution and validates the rendered Nginx site
-configuration without changing system files; Nginx must be installed for this
-syntax check. Actual setup ensures Nginx and Certbot are installed, creates
+configuration without changing system files; it uses `sudo` for the Nginx
+syntax check, so it may prompt for your password. Nginx must already be
+installed. Actual setup ensures Nginx and Certbot are installed, creates
 `.env.prod` with a generated session secret, provisions the production data
 under `/var/lib/formspace-prod/`, installs the Nginx site and systemd API
 service, and enables Certbot renewal. Production Uvicorn listens
