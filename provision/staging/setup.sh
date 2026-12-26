@@ -5,17 +5,19 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../common.sh"
 
 usage() {
-  printf 'Usage: %s <staging-ipv4-address>\n' "$0" >&2
+  printf 'Usage: %s\n' "$0" >&2
   exit 2
 }
 
-[[ "$#" -eq 1 ]] || usage
+[[ "$#" -eq 0 ]] || usage
 [[ "$EUID" -ne 0 ]] || die "Run this script as the application user, not as root."
 [[ "$PROJECT_ROOT" != *" "* ]] ||
   die "Install the project at a path without spaces for systemd compatibility."
 
-require_commands python3 sudo mktemp sed
-staging_ip="$(python3 - "$1" <<'PY'
+require_commands python3 curl sudo mktemp sed
+detected_ip="$(curl -4 -s https://api.ipify.org)" ||
+  die "Could not detect the public IPv4 address."
+staging_ip="$(python3 - "$detected_ip" <<'PY'
 import ipaddress
 import sys
 
@@ -29,7 +31,8 @@ if address.version != 4:
 
 print(address)
 PY
-)" || die "Invalid staging IP address: $1"
+)" || die "api.ipify.org returned an invalid IPv4 address: $detected_ip"
+printf 'Detected staging public IPv4 address: %s\n' "$staging_ip"
 
 STAGING_ENV="$PROJECT_ROOT/.env.staging"
 expected_cors="CORS_ORIGINS=https://localhost,https://127.0.0.1,https://$staging_ip"
@@ -38,8 +41,11 @@ if [[ ! -e "$STAGING_ENV" ]]; then
   sed "s/__STAGING_IP__/$staging_ip/g" "$SCRIPT_DIR/.env.example" > "$temp_env"
   chmod 600 "$temp_env"
   mv "$temp_env" "$STAGING_ENV"
-elif ! grep -Fqx "$expected_cors" "$STAGING_ENV"; then
-  die "$STAGING_ENV has a different CORS_ORIGINS value; review it before changing the staging IP."
+elif grep -q '^CORS_ORIGINS=' "$STAGING_ENV"; then
+  sed -i "s|^CORS_ORIGINS=.*|$expected_cors|" "$STAGING_ENV"
+  chmod 600 "$STAGING_ENV"
+else
+  die "$STAGING_ENV is missing CORS_ORIGINS; review it before rerunning staging setup."
 fi
 ensure_session_secret "$STAGING_ENV"
 

@@ -191,19 +191,21 @@ certificate files and renewal; do not copy private keys into the repository.
 ### Staging
 
 Staging mirrors the production static-frontend/Nginx/localhost-only API design,
-but uses a private local CA instead of a publicly trusted certificate. Pass the
-Ubuntu host's IPv4 address as the staging address:
+but uses a private local CA instead of a publicly trusted certificate. Setup
+detects the Ubuntu host's public IPv4 address by running
+`curl -4 -s https://api.ipify.org`:
 
 ```sh
 provision/staging/build.sh
-provision/staging/setup.sh 203.0.113.10
+provision/staging/setup.sh
 provision/staging/run.sh
 ```
 
-Replace `203.0.113.10` with the address clients will use. Setup installs
+The detected address must be reachable from client devices. Setup installs
 `mkcert` and `libnss3-tools`, creates and trusts a local CA for the current
 Ubuntu user, then issues a certificate valid for `localhost`, `127.0.0.1`, and
-the configured address. Open `https://localhost`, `https://127.0.0.1`, or
+the detected address. Re-running setup updates an existing staging
+`CORS_ORIGINS` line when the public address has changed. Open `https://localhost`, `https://127.0.0.1`, or
 `https://<staging-ip>`. HTTP on port 80 redirects to HTTPS on port 443. Allow
 or forward TCP port 443 (and port 80 if the redirect is needed); do not expose
 the staging API port 8002.

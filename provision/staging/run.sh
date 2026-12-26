@@ -8,7 +8,7 @@ command -v sudo >/dev/null 2>&1 || die "sudo is required to deploy staging files
 [[ -d "$PROJECT_ROOT/frontend/dist" ]] ||
   die "Build the frontend first with provision/staging/build.sh."
 [[ -f "$PROJECT_ROOT/.env.staging" ]] ||
-  die "Run provision/staging/setup.sh <staging-ipv4-address> first."
+  die "Run provision/staging/setup.sh first."
 
 sudo install -d -o root -g root -m 0755 /var/www/formspace-staging
 sudo cp -a "$PROJECT_ROOT/frontend/dist/." /var/www/formspace-staging/
