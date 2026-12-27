@@ -22,22 +22,28 @@ mapfile -t data_paths < <(
   resolve_data_paths "$DEV_ENV" "$PROJECT_ROOT/.venv/bin/python"
 )
 [[ "${#data_paths[@]}" -eq 3 ]] ||
-  die "Could not resolve USERS_FILE, GROUPS_DIR, and MODELS_DIR from $DEV_ENV."
+  die "Could not resolve USERS_FILE, GROUPS_FILE, and MODELS_DIR from $DEV_ENV."
 USERS_FILE="${data_paths[0]}"
-GROUPS_DIR="${data_paths[1]}"
+GROUPS_FILE="${data_paths[1]}"
 MODELS_DIR="${data_paths[2]}"
+groups_dir="$(dirname -- "$GROUPS_FILE")"
+canonical_groups_dir="$(realpath -m -- "$groups_dir")"
 
-validate_data_directory "$GROUPS_DIR"
+validate_data_directory "$groups_dir" true
 validate_data_directory "$MODELS_DIR"
-mkdir -p "$GROUPS_DIR" "$MODELS_DIR"
-[[ ! -L "$GROUPS_DIR" && ! -L "$MODELS_DIR" ]] ||
-  die "The groups and models paths must be real directories, not symlinks."
-[[ ! -L "$GROUPS_DIR/demo" ]] ||
-  die "The demo group path must be a real directory, not a symlink."
-mkdir -p "$GROUPS_DIR/demo"
-chmod 750 "$GROUPS_DIR" "$GROUPS_DIR/demo" "$MODELS_DIR"
+[[ ! -L "$groups_dir" && ! -L "$MODELS_DIR" ]] ||
+  die "The groups-file parent and models paths must be real directories, not symlinks."
+[[ ! -L "$GROUPS_FILE" ]] ||
+  die "The groups file must not be a symlink."
+mkdir -p "$groups_dir" "$MODELS_DIR"
+if [[ "$canonical_groups_dir" != "$PROJECT_ROOT" ]]; then
+  chmod 750 "$groups_dir"
+fi
+chmod 750 "$MODELS_DIR"
 ensure_admin_file "$USERS_FILE"
 validate_users_file "$PROJECT_ROOT/.venv/bin/python" "$USERS_FILE"
+ensure_groups_file "$GROUPS_FILE"
+validate_groups_file "$PROJECT_ROOT/.venv/bin/python" "$GROUPS_FILE"
 
 printf 'Development environment is ready.\n'
 printf 'Environment: %s\n' "$DEV_ENV"

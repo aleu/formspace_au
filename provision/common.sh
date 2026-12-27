@@ -68,6 +68,22 @@ ensure_admin_file() {
   chmod 600 "$users_file"
 }
 
+ensure_groups_file() {
+  local groups_file="$1"
+
+  [[ ! -L "$groups_file" ]] ||
+    die "The groups file must not be a symlink: $groups_file"
+
+  if [[ ! -e "$groups_file" ]]; then
+    mkdir -p "$(dirname -- "$groups_file")"
+    (umask 077; printf '{\n  "version": 1,\n  "groups": [\n    {\n      "name": "demo",\n      "models": []\n    }\n  ]\n}\n' > "$groups_file")
+  fi
+
+  [[ -f "$groups_file" && ! -L "$groups_file" ]] ||
+    die "Expected a regular groups file: $groups_file"
+  chmod 600 "$groups_file"
+}
+
 resolve_data_paths() {
   local env_file="$1"
   local python_executable="$2"
@@ -88,7 +104,7 @@ configured = dotenv_values(env_file)
 
 for key, default in (
     ("USERS_FILE", project_root / ".users"),
-    ("GROUPS_DIR", project_root / "groups"),
+    ("GROUPS_FILE", project_root / ".groups"),
     ("MODELS_DIR", project_root / "models"),
 ):
     value = configured.get(key)
@@ -107,6 +123,7 @@ PY
 
 validate_data_directory() {
   local path="$1"
+  local allow_project_root="${2:-false}"
   local canonical_path
 
   canonical_path="$(realpath -m -- "$path")" ||
@@ -118,6 +135,9 @@ validate_data_directory() {
       die "Refusing to use a system root as an application data directory: $path"
       ;;
   esac
+  if [[ "$canonical_path" == "$PROJECT_ROOT" && "$allow_project_root" == true ]]; then
+    return
+  fi
   [[ "$PROJECT_ROOT" != "$canonical_path" &&
     "$PROJECT_ROOT" != "$canonical_path/"* ]] ||
     die "Refusing to use the project root or one of its parent directories as application data: $path"
@@ -142,6 +162,28 @@ except (OSError, UnicodeError, ValueError):
 PY
   then
     die "$users_file must be a valid version 1 JSON users file."
+  fi
+}
+
+validate_groups_file() {
+  local python_executable="$1"
+  local groups_file="$2"
+
+  if ! PYTHONPATH="$PROJECT_ROOT/backend" "$python_executable" - "$groups_file" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from app.group_storage import parse_groups_document
+
+try:
+    with Path(sys.argv[1]).open("r", encoding="utf-8") as file:
+        parse_groups_document(json.load(file))
+except (OSError, UnicodeError, ValueError):
+    sys.exit(1)
+PY
+  then
+    die "$groups_file must be a valid version 1 JSON groups file."
   fi
 }
 

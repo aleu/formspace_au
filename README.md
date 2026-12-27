@@ -75,17 +75,24 @@ each user's group-specific model library.
    Users can only sign up if a row for them is already provisioned with an empty
    password-hash field. Administrators can manage groups, users, and models from
    the Management page. Removing a group clears that group membership from its
-   users; removing a model also removes its group links.
+   users; removing a model also removes its group assignments.
 
-4. Put each `.glb` asset in `models/`, then add a symbolic link to it from the
-   group folder to make it available to that group. For example:
+4. Create a version 1 `.groups` file in the project root. Group membership is
+   stored as model filenames; assets remain regular `.glb` files in `models/`:
 
-   ```sh
-   mkdir -p groups/design-team
-   ln -s ../../models/chair.glb groups/design-team/chair.glb
+   ```json
+   {
+     "version": 1,
+     "groups": [
+       { "name": "design-team", "models": ["chair.glb"] }
+     ]
+   }
    ```
 
-   Only links that resolve to `.glb` files inside `models/` are served.
+   Only filenames listed for a user's group and backed by a regular asset in
+   `models/` are served. Provisioning creates a fresh `.groups` file with an
+   empty `demo` group when needed; existing group folders or symlinks are not
+   migrated.
 
 For direct/manual backend launches, the app loads the project-root `.env` if it
 exists. Set `SESSION_SECRET` to a unique random value and set
@@ -132,13 +139,13 @@ provision/dev/run.sh
 
 Setup creates `.env.dev` from
 [`provision/dev/.env.example`](./provision/dev/.env.example) if needed, replaces
-the example session secret with a generated secret, and creates `.users`, `groups/`, and
-`models/` only when needed. It also creates the default `groups/demo/` group
-without overwriting existing group contents. The initial JSON `.users` record
+the example session secret with a generated secret, and creates `.users`,
+`.groups`, and `models/` only when needed. The `.groups` file starts with an
+empty `demo` group if it does not already exist. The initial JSON `.users` record
 provisions `admin` as an administrator with no password; use Sign up to set it.
 The example environment file is copied only when `.env.dev` does not already
 exist. For an existing setup, edit `.env.dev` directly. The setup script honors
-`USERS_FILE`, `GROUPS_DIR`, and `MODELS_DIR` from that file when creating and
+`USERS_FILE`, `GROUPS_FILE`, and `MODELS_DIR` from that file when creating and
 validating the data files and directories.
 The run script starts the backend on `127.0.0.1:8000` and Vite on port `5173`.
 
@@ -164,7 +171,7 @@ under `/var/lib/formspace-prod/`, installs the Nginx site and systemd API
 service, and enables Certbot renewal. Production Uvicorn listens
 only on `127.0.0.1:8001`; Nginx serves the frontend from `/var/www/formspace`
 and proxies `/api/` to it. Only ports 80 and 443 should be forwarded publicly.
-Production setup reads `USERS_FILE`, `GROUPS_DIR`, and `MODELS_DIR` from
+Production setup reads `USERS_FILE`, `GROUPS_FILE`, and `MODELS_DIR` from
 `.env.prod` when provisioning the data paths. If changing these from their
 defaults, update `.env.prod` before running setup. Existing users-file contents
 are preserved.
@@ -212,8 +219,10 @@ the staging API port 8002.
 
 Only Uvicorn's staging API listens locally, on `127.0.0.1:8002`; Nginx serves
 the static frontend from `/var/www/formspace-staging` and proxies `/api/` to
-that API. Staging uses a separate systemd service and `/mnt/formspace_data/`-
-same as production. The generated certificate and private key are stored under
+that API. Staging uses a separate systemd service but, by default, shares
+`/mnt/formspace_data/` (including `.users`, `.groups`, and model assets) with
+production. Configure separate paths in `.env.staging` if staging must use
+independent data. The generated certificate and private key are stored under
 `/etc/formspace-staging/tls/`. For browsers on other devices, install/trust the public `rootCA.pem` from the path printed by setup; never copy or share
 `rootCA-key.pem`.
 
@@ -222,10 +231,8 @@ by Git and have mode `0600`. Each run script selects its environment through
 `APP_ENV_FILE` instead of copying a mode-specific file over the project-root
 `.env`; this allows dev, staging, and production to run independently. Direct
 app launches without `APP_ENV_FILE` continue to load the project-root `.env`.
-Staging data is separate from both development and production data, so the
-backend processes do not write to the same file-backed state. Nginx serves
-only built frontends and does not read the environment files or application
-data.
+Development data is separate by default. Nginx serves only built frontends and
+does not read the environment files or application data.
 
 The setup dry run cannot verify router forwarding or public reachability; the
 Certbot dry run checks the external ACME challenge. If the host is behind
@@ -239,8 +246,8 @@ npm run build
 cd backend && ../.venv/bin/python -m pytest
 ```
 
-The API reads `.users`, group links from `groups/`, and model assets from
+The API reads `.users`, group membership from `.groups`, and model assets from
 `models/` in the project root by default. Override these paths with
-`USERS_FILE`, `GROUPS_DIR`, and `MODELS_DIR` if needed. Back up the production
-users file, model assets, group links, and environment file separately from
+`USERS_FILE`, `GROUPS_FILE`, and `MODELS_DIR` if needed. Back up the production
+users file, groups file, model assets, and environment file separately from
 application releases.

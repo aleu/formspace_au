@@ -8,12 +8,28 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app.group_storage import parse_groups_document
 from app.security import hash_password
 
 
 def write_users_json(users_file, users):
     users_file.write_text(
         json.dumps({"version": 1, "users": users}),
+        encoding="utf-8",
+    )
+
+
+def write_groups_json(groups_file, groups):
+    groups_file.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "groups": [
+                    {"name": name, "models": models}
+                    for name, models in groups.items()
+                ],
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -76,10 +92,10 @@ def test_app_loads_the_selected_environment_file(tmp_path):
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     users_file = tmp_path / ".users"
-    groups_dir = tmp_path / "groups"
+    groups_file = tmp_path / ".groups"
     model_files_dir = tmp_path / "models"
     monkeypatch.setattr(main, "USERS_FILE", users_file)
-    monkeypatch.setattr(main, "GROUPS_DIR", groups_dir)
+    monkeypatch.setattr(main, "GROUPS_FILE", groups_file)
     monkeypatch.setattr(main, "MODEL_FILES_DIR", model_files_dir)
     write_users_json(
         users_file,
@@ -98,23 +114,24 @@ def client(tmp_path, monkeypatch):
             },
         ],
     )
+    write_groups_json(groups_file, {"demo": [], "design-team": []})
     return TestClient(main.app)
 
 
 def test_login_lists_only_group_models_and_serves_glb(client):
-    groups_dir = main.GROUPS_DIR
     model_files_dir = main.MODEL_FILES_DIR
     model_files_dir.mkdir()
     (model_files_dir / "sample.glb").write_bytes(b"demo-glb-data")
     (model_files_dir / "chair.glb").write_bytes(b"glb-data")
     (model_files_dir / "secret.glb").write_bytes(b"secret")
-    (groups_dir / "demo").mkdir(parents=True)
-    (groups_dir / "demo" / "sample.glb").symlink_to(model_files_dir / "sample.glb")
-    (groups_dir / "design-team").mkdir(parents=True)
-    (groups_dir / "design-team" / "chair.glb").symlink_to(model_files_dir / "chair.glb")
-    (groups_dir / "design-team" / "notes.txt").write_text("private", encoding="utf-8")
-    (groups_dir / "other-team").mkdir()
-    (groups_dir / "other-team" / "secret.glb").symlink_to(model_files_dir / "secret.glb")
+    write_groups_json(
+        main.GROUPS_FILE,
+        {
+            "demo": ["sample.glb"],
+            "design-team": ["chair.glb"],
+            "other-team": ["secret.glb"],
+        },
+    )
 
     assert client.get("/api/models").json() == [{"name": "sample.glb"}]
     demo_response = client.get("/api/models/sample.glb")
@@ -139,12 +156,10 @@ def test_login_lists_only_group_models_and_serves_glb(client):
 
 
 def test_demo_models_are_available_without_users_file(client):
-    groups_dir = main.GROUPS_DIR
     model_files_dir = main.MODEL_FILES_DIR
     model_files_dir.mkdir()
     (model_files_dir / "sample.glb").write_bytes(b"demo-glb-data")
-    (groups_dir / "demo").mkdir(parents=True)
-    (groups_dir / "demo" / "sample.glb").symlink_to(model_files_dir / "sample.glb")
+    write_groups_json(main.GROUPS_FILE, {"demo": ["sample.glb"]})
     main.USERS_FILE.unlink()
 
     assert client.get("/api/models").json() == [{"name": "sample.glb"}]
@@ -160,6 +175,44 @@ def test_write_users_serializes_versioned_json_and_preserves_mode(client):
     assert document["version"] == 1
     assert {record["username"] for record in document["users"]} == {"admin", "alice"}
     assert main.USERS_FILE.stat().st_mode & 0o777 == 0o640
+
+
+def test_write_groups_serializes_versioned_json_and_preserves_mode(client):
+    main.GROUPS_FILE.chmod(0o640)
+
+    main.write_groups({"demo": ["sample.glb"], "design-team": []})
+
+    document = json.loads(main.GROUPS_FILE.read_text(encoding="utf-8"))
+    assert document == {
+        "version": 1,
+        "groups": [
+            {"name": "demo", "models": ["sample.glb"]},
+            {"name": "design-team", "models": []},
+        ],
+    }
+    assert main.GROUPS_FILE.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"version": 2, "groups": []},
+        {"version": 1, "groups": [{"name": "../escape", "models": []}]},
+        {"version": 1, "groups": [{"name": "demo", "models": ["../secret.glb"]}]},
+        {"version": 1, "groups": [{"name": "demo", "models": ["bad.txt"]}]},
+        {"version": 1, "groups": [{"name": "demo", "models": ["a.glb", "a.glb"]}]},
+        {
+            "version": 1,
+            "groups": [
+                {"name": "demo", "models": []},
+                {"name": "demo", "models": ["model.glb"]},
+            ],
+        },
+    ],
+)
+def test_group_document_rejects_invalid_names_and_model_entries(client, document):
+    with pytest.raises(ValueError):
+        parse_groups_document(document)
 
 
 @pytest.mark.parametrize(
@@ -188,9 +241,7 @@ def test_read_users_rejects_malformed_json_records(client, document):
 def test_group_cannot_reference_models_outside_model_files_dir(client, tmp_path):
     outside_model = tmp_path / "private.glb"
     outside_model.write_bytes(b"private-data")
-    group_dir = main.GROUPS_DIR / "demo"
-    group_dir.mkdir(parents=True)
-    (group_dir / "private.glb").symlink_to(outside_model)
+    write_groups_json(main.GROUPS_FILE, {"demo": ["private.glb"]})
 
     assert client.get("/api/models").json() == []
     assert client.get("/api/models/private.glb").status_code == 404
@@ -227,7 +278,7 @@ def test_signup_supports_provisioned_users_without_a_group(client):
     }
     assert client.get("/api/auth/me").json() == response.json()
     assert client.get("/api/models").json() == []
-    assert not (main.GROUPS_DIR / "viewer").exists()
+    assert "viewer" not in main.read_groups()
     users = main.read_users()
     assert users["bob"].usergroup == ""
     assert users["bob"].role == "viewer"
@@ -236,7 +287,7 @@ def test_signup_supports_provisioned_users_without_a_group(client):
 
 def test_signup_sets_password_for_provisioned_user_and_signs_in(client):
     append_user("bob", usergroup="research")
-    (main.GROUPS_DIR / "research").mkdir(parents=True)
+    write_groups_json(main.GROUPS_FILE, {"demo": [], "design-team": [], "research": []})
 
     response = client.post(
         "/api/auth/signup",
@@ -363,7 +414,7 @@ def test_admin_provisions_and_group_removal_clears_user_membership(client):
 
     deleted = client.delete("/api/admin/groups/team-blue")
     assert deleted.status_code == 204
-    assert not (main.GROUPS_DIR / "team-blue").exists()
+    assert "team-blue" not in main.read_groups()
     assert main.read_users()["new.viewer"].usergroup == ""
     assert main.read_users()["another.viewer"].usergroup == ""
 
@@ -399,7 +450,6 @@ def test_admin_cannot_remove_or_demote_self_or_last_admin(client):
 
 def test_admin_can_demote_or_remove_another_admin_without_locking_out(client):
     append_user("other-admin", role="admin", password_hash=hash_password("other pass"))
-    (main.GROUPS_DIR / "design-team").mkdir(parents=True)
     sign_in_admin(client)
 
     update = client.put(
@@ -413,7 +463,7 @@ def test_admin_can_demote_or_remove_another_admin_without_locking_out(client):
     assert delete.status_code == 204
 
 
-def test_model_management_upload_link_and_delete_cleans_group_links(client):
+def test_model_management_upload_assignments_and_delete_cleans_group_memberships(client):
     sign_in_admin(client)
     assert client.post("/api/admin/groups", json={"name": "team-blue"}).status_code == 201
     assert client.post("/api/admin/groups", json={"name": "team-green"}).status_code == 201
@@ -435,8 +485,7 @@ def test_model_management_upload_link_and_delete_cleans_group_links(client):
     deleted = client.delete("/api/admin/models/sample.glb")
     assert deleted.status_code == 204
     assert not (main.MODEL_FILES_DIR / "sample.glb").exists()
-    assert not (main.GROUPS_DIR / "team-blue" / "sample.glb").is_symlink()
-    assert not (main.GROUPS_DIR / "team-green" / "sample.glb").is_symlink()
+    assert main.read_groups() == {"demo": [], "design-team": [], "team-blue": [], "team-green": []}
 
 
 def test_model_upload_rejects_invalid_glb_and_viewers_cannot_manage(client):

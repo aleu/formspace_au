@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -155,12 +156,12 @@ export default function AdminManagement({
   }
 
   async function removeModel(model: ManagedModel) {
-    const linkCount = model.groups.length;
-    const confirmation = linkCount
-      ? `Delete ${model.name} and remove its links from ${linkCount} group${linkCount === 1 ? "" : "s"}?`
+    const groupCount = model.groups.length;
+    const confirmation = groupCount
+      ? `Delete ${model.name} and remove its group assignments from ${groupCount} group${groupCount === 1 ? "" : "s"}?`
       : `Delete ${model.name}?`;
     if (!window.confirm(confirmation)) return;
-    await perform(() => api.deleteModel(model.name), "Model and group links removed.");
+    await perform(() => api.deleteModel(model.name), "Model and group assignments removed.");
   }
 
   const tabs: { id: ManagementTab; label: string; Icon: typeof Users }[] = [
@@ -244,10 +245,10 @@ export default function AdminManagement({
               uploadFile={uploadFile}
               onUploadFileChange={setUploadFile}
               onLink={(group, model) =>
-                perform(() => api.linkModel(group, model), "Model linked to group.")
+                perform(() => api.linkModel(group, model), "Model assigned to group.")
               }
               onUnlink={(group, model) =>
-                perform(() => api.unlinkModel(group, model), "Model unlinked from group.")
+                perform(() => api.unlinkModel(group, model), "Model removed from group.")
               }
             />
           )}
@@ -280,7 +281,7 @@ function GroupsPanel({
       <div className="management-panel-heading">
         <div>
           <h2>Groups</h2>
-          <p>Create group folders and manage who has access to each one.</p>
+          <p>Create groups and manage who has access to each one.</p>
         </div>
         <span className="count-badge">{groups.length}</span>
       </div>
@@ -379,15 +380,19 @@ function UsersPanel({
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [groupFilter, setGroupFilter] = useState("");
+  const assignableGroups = useMemo(
+    () => groups.filter((group) => group.name !== "demo"),
+    [groups],
+  );
   useEffect(() => {
     if (
       groupFilter
       && groupFilter !== NO_GROUP_FILTER
-      && !groups.some((group) => group.name === groupFilter)
+      && !assignableGroups.some((group) => group.name === groupFilter)
     ) {
       setGroupFilter("");
     }
-  }, [groupFilter, groups]);
+  }, [groupFilter, assignableGroups]);
   const filteredUsers = users.filter((user) => {
     if (!matchesSearch(user.username, query)) return false;
     if (roleFilter && user.role !== roleFilter) return false;
@@ -429,7 +434,7 @@ function UsersPanel({
         </select>
         <GroupSelect
           id="new-user-group"
-          groups={groups}
+          groups={assignableGroups}
           onChange={onUserGroupChange}
           value={newUserGroup}
         />
@@ -464,7 +469,7 @@ function UsersPanel({
         >
           <option value="">All groups</option>
           <option value={NO_GROUP_FILTER}>No group</option>
-          {groups.map((group) => (
+          {assignableGroups.map((group) => (
             <option key={group.name} value={group.name}>{group.name}</option>
           ))}
         </select>
@@ -477,7 +482,7 @@ function UsersPanel({
           <ManagedUserRow
             busy={busy}
             currentUser={user.username === currentUsername}
-            groups={groups}
+            groups={assignableGroups}
             key={user.username}
             onDelete={() => onDelete(user.username)}
             onSave={(role, usergroup) => onSave(user.username, role, usergroup)}
@@ -638,7 +643,7 @@ function ModelsPanel({
       <div className="management-panel-heading">
         <div>
           <h2>Models</h2>
-          <p>Upload shared GLB assets and link them to the groups that can use them.</p>
+          <p>Upload shared GLB assets and assign them to the groups that can use them.</p>
         </div>
         <span className="count-badge">{models.length}</span>
       </div>
@@ -676,7 +681,7 @@ function ModelsPanel({
           value={groupFilter}
         >
           <option value="">All groups</option>
-          <option value={UNLINKED_MODELS_FILTER}>Not linked</option>
+          <option value={UNLINKED_MODELS_FILTER}>Not assigned</option>
           {groups.map((group) => (
             <option key={group.name} value={group.name}>{group.name}</option>
           ))}
@@ -731,16 +736,16 @@ function ManagedModelRow({
         <div className="management-card-icon"><Box size={17} /></div>
         <div className="managed-model-info">
           <h3>{model.name}</h3>
-          <p>{model.groups.length ? `Linked to ${model.groups.length} group(s)` : "Not linked to any group"}</p>
+          <p>{model.groups.length ? `Assigned to ${model.groups.length} group(s)` : "Not assigned to any group"}</p>
           <div className="model-group-links">
             {model.groups.map((group) => (
               <span className="model-group-chip" key={group}>
                 {group}
                 <button
-                  aria-label={`Unlink ${model.name} from ${group}`}
+                  aria-label={`Remove ${model.name} from ${group}`}
                   disabled={busy}
                   onClick={() => onUnlink(group)}
-                  title={`Unlink from ${group}`}
+                  title={`Remove from ${group}`}
                   type="button"
                 >
                   <Unlink size={12} />
@@ -757,7 +762,7 @@ function ManagedModelRow({
           onChange={(event) => setSelectedGroup(event.target.value)}
           value={selectedGroup}
         >
-          <option value="">Link to group</option>
+          <option value="">Assign to group</option>
           {availableGroups.map((group) => (
             <option key={group.name} value={group.name}>{group.name}</option>
           ))}
@@ -771,14 +776,14 @@ function ManagedModelRow({
           }}
           type="button"
         >
-          <Link2 size={13} /> Link
+          <Link2 size={13} /> Assign
         </button>
         <button
           aria-label={`Delete model ${model.name}`}
           className="management-icon-button danger"
           disabled={busy}
           onClick={onDelete}
-          title="Delete model and remove all group links"
+          title="Delete model and remove all group assignments"
           type="button"
         >
           <Trash2 size={15} />

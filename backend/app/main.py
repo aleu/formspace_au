@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -17,6 +16,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from dotenv import load_dotenv
 
 from app.security import hash_password, verify_password
+from app.group_storage import parse_groups_document, write_groups_document
 from app.user_storage import (
     AccountRecord,
     GROUP_PATTERN,
@@ -39,7 +39,7 @@ else:
     env_file = PROJECT_ROOT / ".env"
 load_dotenv(env_file)
 USERS_FILE = Path(os.environ.get("USERS_FILE", PROJECT_ROOT / ".users"))
-GROUPS_DIR = Path(os.environ.get("GROUPS_DIR", PROJECT_ROOT / "groups"))
+GROUPS_FILE = Path(os.environ.get("GROUPS_FILE", PROJECT_ROOT / ".groups"))
 MODEL_FILES_DIR = Path(os.environ.get("MODELS_DIR", PROJECT_ROOT / "models"))
 SESSION_SECRET = os.environ.get(
     "SESSION_SECRET", "development-only-change-this-session-secret"
@@ -52,6 +52,7 @@ CORS_ORIGINS = [
 MODEL_NAME_PATTERN = re.compile(r"[^/\\]+\.glb\Z", re.IGNORECASE)
 MAX_MODEL_SIZE = 500 * 1024 * 1024
 USERS_LOCK = threading.RLock()
+GROUPS_LOCK = threading.RLock()
 MODEL_FILES_LOCK = threading.RLock()
 
 app = FastAPI(title="Formspace 3D Viewer API", version="1.0.0")
@@ -163,6 +164,50 @@ def write_users(users: dict[str, AccountRecord]) -> None:
                 logger.warning("Could not remove temporary users file %s", temporary_path)
 
 
+def read_groups() -> dict[str, list[str]]:
+    try:
+        with GROUPS_FILE.open("r", encoding="utf-8") as file:
+            return parse_groups_document(json.load(file))
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="No .groups file is configured. Create one during setup.",
+        ) from error
+    except json.JSONDecodeError as error:
+        logger.exception("Could not read the configured groups file")
+        raise HTTPException(status_code=500, detail="Could not read the .groups file.") from error
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+    except (OSError, UnicodeError) as error:
+        logger.exception("Could not read the configured groups file")
+        raise HTTPException(status_code=500, detail="Could not read the .groups file.") from error
+
+
+def write_groups(groups: dict[str, list[str]]) -> None:
+    temporary_path: Path | None = None
+    try:
+        file_mode = S_IMODE(GROUPS_FILE.stat().st_mode)
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=GROUPS_FILE.parent,
+            delete=False,
+        ) as file:
+            temporary_path = Path(file.name)
+            write_groups_document(file, groups)
+        os.chmod(temporary_path, file_mode)
+        os.replace(temporary_path, GROUPS_FILE)
+    except OSError as error:
+        logger.exception("Could not update the configured groups file")
+        raise HTTPException(status_code=500, detail="Could not update the .groups file.") from error
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove temporary groups file %s", temporary_path)
+
+
 def authenticated_user(request: Request) -> User:
     username = request.session.get("username")
     if not isinstance(username, str):
@@ -200,67 +245,20 @@ def optional_authenticated_user(request: Request) -> User | None:
 OptionalCurrentUser = Annotated[User | None, Depends(optional_authenticated_user)]
 
 
-def model_group_directory(usergroup: str) -> Path:
-    groups_root = GROUPS_DIR.resolve()
-    group_dir = groups_root / usergroup
-    try:
-        group_dir.mkdir(parents=True, exist_ok=True)
-        resolved_group = group_dir.resolve(strict=True)
-    except OSError as error:
-        logger.exception("Could not access model group %s", usergroup)
-        raise HTTPException(status_code=500, detail="Could not access the model library.") from error
-    if resolved_group != group_dir:
-        raise HTTPException(status_code=500, detail="The model group folder is not a valid directory.")
-    return resolved_group
-
-
-def resolve_model_reference(reference: Path) -> Path | None:
-    if not reference.is_symlink():
-        return None
-    try:
-        resolved_model = reference.resolve(strict=True)
-    except (OSError, RuntimeError):
+def resolve_model_asset(filename: str) -> Path | None:
+    if not MODEL_NAME_PATTERN.fullmatch(filename):
         return None
     models_root = MODEL_FILES_DIR.resolve()
-    if (
-        not resolved_model.is_relative_to(models_root)
-        or resolved_model.suffix.lower() != ".glb"
-        or not resolved_model.is_file()
-    ):
+    model_path = models_root / filename
+    try:
+        if model_path.is_symlink() or not model_path.is_file():
+            return None
+        resolved_model = model_path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if resolved_model.parent != models_root:
         return None
     return resolved_model
-
-
-def existing_group_directories() -> dict[str, Path]:
-    if not GROUPS_DIR.exists():
-        return {}
-    groups_root = GROUPS_DIR.resolve()
-    try:
-        return {
-            entry.name: entry
-            for entry in groups_root.iterdir()
-            if GROUP_PATTERN.fullmatch(entry.name)
-            and not entry.is_symlink()
-            and entry.is_dir()
-            and entry.resolve(strict=True) == entry
-        }
-    except OSError as error:
-        logger.exception("Could not list model groups")
-        raise HTTPException(status_code=500, detail="Could not list model groups.") from error
-
-
-def existing_group_directory(group_name: str) -> Path:
-    if not GROUP_PATTERN.fullmatch(group_name):
-        raise HTTPException(status_code=404, detail="Model group not found.")
-    group_dir = GROUPS_DIR.resolve() / group_name
-    try:
-        if group_dir.is_symlink() or not group_dir.is_dir():
-            raise HTTPException(status_code=404, detail="Model group not found.")
-        if group_dir.resolve(strict=True) != group_dir:
-            raise HTTPException(status_code=404, detail="Model group not found.")
-    except OSError as error:
-        raise HTTPException(status_code=404, detail="Model group not found.") from error
-    return group_dir
 
 
 def validate_usergroup(role: UserRole, usergroup: str) -> None:
@@ -268,20 +266,8 @@ def validate_usergroup(role: UserRole, usergroup: str) -> None:
         return
     if not GROUP_PATTERN.fullmatch(usergroup):
         raise HTTPException(status_code=422, detail="A valid group is required.")
-    if usergroup not in existing_group_directories():
+    if usergroup not in read_groups():
         raise HTTPException(status_code=422, detail="Select an existing group.")
-
-
-def managed_group_models(group_name: str, group_dir: Path) -> list[str]:
-    linked_models: list[str] = []
-    try:
-        for entry in group_dir.iterdir():
-            if entry.suffix.lower() == ".glb" and resolve_model_reference(entry):
-                linked_models.append(entry.name)
-    except OSError as error:
-        logger.exception("Could not list models for group %s", group_name)
-        raise HTTPException(status_code=500, detail="Could not list model links.") from error
-    return sorted(linked_models, key=str.casefold)
 
 
 @app.get("/api/health")
@@ -348,10 +334,7 @@ def logout(request: Request) -> Response:
 @app.get("/api/admin/groups", response_model=list[ManagedGroup])
 def admin_list_groups(admin: AdminUser) -> list[ManagedGroup]:
     accounts = read_users()
-    group_names = set(existing_group_directories())
-    group_names.update(
-        account.usergroup for account in accounts.values() if account.usergroup
-    )
+    groups = read_groups()
     return [
         ManagedGroup(
             name=name,
@@ -361,7 +344,7 @@ def admin_list_groups(admin: AdminUser) -> list[ManagedGroup]:
                 if account.usergroup == name
             ),
         )
-        for name in sorted(group_names, key=str.casefold)
+        for name in sorted(groups, key=str.casefold)
     ]
 
 
@@ -369,17 +352,12 @@ def admin_list_groups(admin: AdminUser) -> list[ManagedGroup]:
 def admin_create_group(request: GroupCreateRequest, admin: AdminUser) -> ManagedGroup:
     if not GROUP_PATTERN.fullmatch(request.name):
         raise HTTPException(status_code=422, detail="Enter a valid group name.")
-    try:
-        with USERS_LOCK, MODEL_FILES_LOCK:
-            GROUPS_DIR.mkdir(parents=True, exist_ok=True)
-            groups_root = GROUPS_DIR.resolve()
-            group_dir = groups_root / request.name
-            if group_dir.exists() or group_dir.is_symlink():
-                raise HTTPException(status_code=409, detail="That group already exists.")
-            group_dir.mkdir()
-    except OSError as error:
-        logger.exception("Could not create group %s", request.name)
-        raise HTTPException(status_code=500, detail="Could not create the group.") from error
+    with GROUPS_LOCK, MODEL_FILES_LOCK:
+        groups = read_groups()
+        if request.name in groups:
+            raise HTTPException(status_code=409, detail="That group already exists.")
+        groups[request.name] = []
+        write_groups(groups)
     return ManagedGroup(name=request.name, assigned_users=[])
 
 
@@ -387,7 +365,10 @@ def admin_create_group(request: GroupCreateRequest, admin: AdminUser) -> Managed
 def admin_delete_group(group_name: str, admin: AdminUser) -> Response:
     if not GROUP_PATTERN.fullmatch(group_name):
         raise HTTPException(status_code=404, detail="Model group not found.")
-    with USERS_LOCK, MODEL_FILES_LOCK:
+    with USERS_LOCK, GROUPS_LOCK, MODEL_FILES_LOCK:
+        groups = read_groups()
+        if group_name not in groups:
+            raise HTTPException(status_code=404, detail="Model group not found.")
         accounts = read_users()
         updated_accounts = {
             username: AccountRecord(
@@ -397,22 +378,18 @@ def admin_delete_group(group_name: str, admin: AdminUser) -> Response:
             )
             for username, account in accounts.items()
         }
-        group_dir = GROUPS_DIR.resolve() / group_name
-        if group_dir.is_symlink() or not group_dir.is_dir():
-            raise HTTPException(status_code=404, detail="Model group not found.")
-        try:
-            if group_dir.resolve(strict=True) != group_dir:
-                raise HTTPException(status_code=404, detail="Model group not found.")
-        except OSError as error:
-            logger.exception("Could not remove group %s", group_name)
-            raise HTTPException(status_code=500, detail="Could not remove the group.") from error
+        updated_groups = groups.copy()
+        del updated_groups[group_name]
+        write_groups(updated_groups)
         if updated_accounts != accounts:
-            write_users(updated_accounts)
-        try:
-            shutil.rmtree(group_dir)
-        except OSError as error:
-            logger.exception("Could not remove group %s", group_name)
-            raise HTTPException(status_code=500, detail="Could not remove the group.") from error
+            try:
+                write_users(updated_accounts)
+            except HTTPException:
+                try:
+                    write_groups(groups)
+                except HTTPException:
+                    logger.exception("Could not restore group %s after user update failed", group_name)
+                raise
     return Response(status_code=204)
 
 
@@ -435,7 +412,7 @@ def admin_create_user(request: UserProvisionRequest, admin: AdminUser) -> Manage
     username = request.username.strip()
     if not USERNAME_PATTERN.fullmatch(username):
         raise HTTPException(status_code=422, detail="Enter a valid username.")
-    with USERS_LOCK:
+    with USERS_LOCK, GROUPS_LOCK:
         validate_usergroup(request.role, request.usergroup)
         users = read_users()
         if username in users:
@@ -461,7 +438,7 @@ def admin_update_user(
     request: UserUpdateRequest,
     admin: AdminUser,
 ) -> ManagedUser:
-    with USERS_LOCK:
+    with USERS_LOCK, GROUPS_LOCK:
         users = read_users()
         account = users.get(username)
         if account is None:
@@ -522,15 +499,14 @@ def admin_list_models(admin: AdminUser) -> list[ManagedModel]:
             ),
             key=lambda path: path.name.casefold(),
         )
-        groups = existing_group_directories()
+        groups = read_groups()
         return [
             ManagedModel(
                 name=model_file.name,
                 groups=sorted(
                     group_name
-                    for group_name, group_dir in groups.items()
-                    if resolve_model_reference(group_dir / model_file.name)
-                    == model_file.resolve()
+                    for group_name, filenames in groups.items()
+                    if model_file.name in filenames
                 ),
             )
             for model_file in model_files
@@ -589,55 +565,33 @@ def admin_upload_model(admin: AdminUser, file: UploadFile = File(...)) -> Manage
 def admin_delete_model(filename: str, admin: AdminUser) -> Response:
     if not MODEL_NAME_PATTERN.fullmatch(filename):
         raise HTTPException(status_code=404, detail="Model not found.")
-    with MODEL_FILES_LOCK:
+    with GROUPS_LOCK, MODEL_FILES_LOCK:
         delete_model_asset(filename)
     return Response(status_code=204)
 
 
 def delete_model_asset(filename: str) -> None:
-    models_root = MODEL_FILES_DIR.resolve()
-    model_path = models_root / filename
-    try:
-        resolved_model = model_path.resolve(strict=True)
-    except (OSError, RuntimeError) as error:
-        raise HTTPException(status_code=404, detail="Model not found.") from error
-    if (
-        model_path.is_symlink()
-        or resolved_model.parent != models_root
-        or not resolved_model.is_file()
-    ):
+    model_path = resolve_model_asset(filename)
+    if model_path is None:
         raise HTTPException(status_code=404, detail="Model not found.")
 
-    references: list[Path] = []
-    for group_dir in existing_group_directories().values():
-        try:
-            for entry in group_dir.iterdir():
-                if not entry.is_symlink():
-                    continue
-                try:
-                    linked_model = entry.resolve(strict=False)
-                except (OSError, RuntimeError):
-                    continue
-                if linked_model == resolved_model:
-                    references.append(entry)
-        except OSError as error:
-            logger.exception("Could not inspect model links in %s", group_dir.name)
-            raise HTTPException(status_code=500, detail="Could not inspect model links.") from error
-
-    removed_references: list[Path] = []
+    groups = read_groups()
+    updated_groups = {
+        group_name: [model for model in models if model != filename]
+        for group_name, models in groups.items()
+    }
+    if updated_groups != groups:
+        write_groups(updated_groups)
     try:
-        for reference in references:
-            reference.unlink()
-            removed_references.append(reference)
-        resolved_model.unlink()
+        model_path.unlink()
     except OSError as error:
-        for reference in removed_references:
+        if updated_groups != groups:
             try:
-                reference.symlink_to(os.path.relpath(resolved_model, reference.parent))
-            except OSError:
-                logger.exception("Could not restore model link %s", reference)
+                write_groups(groups)
+            except HTTPException:
+                logger.exception("Could not restore group references after deleting model %s failed", filename)
         logger.exception("Could not delete model %s", filename)
-        raise HTTPException(status_code=500, detail="Could not delete the model and its group links.") from error
+        raise HTTPException(status_code=500, detail="Could not delete the model.") from error
 
 
 @app.put(
@@ -647,20 +601,17 @@ def delete_model_asset(filename: str) -> None:
 def admin_link_model(group_name: str, filename: str, admin: AdminUser) -> Response:
     if not MODEL_NAME_PATTERN.fullmatch(filename):
         raise HTTPException(status_code=404, detail="Model not found.")
-    with MODEL_FILES_LOCK:
-        group_dir = existing_group_directory(group_name)
-        models_root = MODEL_FILES_DIR.resolve()
-        model_path = models_root / filename
-        if model_path.is_symlink() or not model_path.is_file():
+    with GROUPS_LOCK, MODEL_FILES_LOCK:
+        groups = read_groups()
+        models = groups.get(group_name)
+        if models is None:
+            raise HTTPException(status_code=404, detail="Model group not found.")
+        if resolve_model_asset(filename) is None:
             raise HTTPException(status_code=404, detail="Model not found.")
-        link_path = group_dir / filename
-        if link_path.exists() or link_path.is_symlink():
-            raise HTTPException(status_code=409, detail="That model is already linked to the group.")
-        try:
-            link_path.symlink_to(os.path.relpath(model_path, group_dir))
-        except OSError as error:
-            logger.exception("Could not link model %s to group %s", filename, group_name)
-            raise HTTPException(status_code=500, detail="Could not link the model to the group.") from error
+        if filename in models:
+            raise HTTPException(status_code=409, detail="That model is already assigned to the group.")
+        groups[group_name] = [*models, filename]
+        write_groups(groups)
     return Response(status_code=204)
 
 
@@ -670,17 +621,14 @@ def admin_link_model(group_name: str, filename: str, admin: AdminUser) -> Respon
 )
 def admin_unlink_model(group_name: str, filename: str, admin: AdminUser) -> Response:
     if not MODEL_NAME_PATTERN.fullmatch(filename):
-        raise HTTPException(status_code=404, detail="Model link not found.")
-    with MODEL_FILES_LOCK:
-        group_dir = existing_group_directory(group_name)
-        link_path = group_dir / filename
-        if not link_path.is_symlink():
-            raise HTTPException(status_code=404, detail="Model link not found.")
-        try:
-            link_path.unlink()
-        except OSError as error:
-            logger.exception("Could not remove model link %s from group %s", filename, group_name)
-            raise HTTPException(status_code=500, detail="Could not remove the model link.") from error
+        raise HTTPException(status_code=404, detail="Model not found in group.")
+    with GROUPS_LOCK:
+        groups = read_groups()
+        models = groups.get(group_name)
+        if models is None or filename not in models:
+            raise HTTPException(status_code=404, detail="Model not found in group.")
+        groups[group_name] = [model for model in models if model != filename]
+        write_groups(groups)
     return Response(status_code=204)
 
 
@@ -688,18 +636,13 @@ def admin_unlink_model(group_name: str, filename: str, admin: AdminUser) -> Resp
 def list_models(user: OptionalCurrentUser) -> list[dict[str, str]]:
     if user is not None and not user.usergroup:
         return []
-    group_dir = model_group_directory(user.usergroup if user else "demo")
     group_name = user.usergroup if user else "demo"
-    try:
-        files = [
-            {"name": file.name}
-            for file in group_dir.iterdir()
-            if file.suffix.lower() == ".glb"
-            and resolve_model_reference(file) is not None
-        ]
-    except OSError as error:
-        logger.exception("Could not list models for group %s", group_name)
-        raise HTTPException(status_code=500, detail="Could not list the model library.") from error
+    groups = read_groups()
+    files = [
+        {"name": filename}
+        for filename in groups.get(group_name, [])
+        if resolve_model_asset(filename) is not None
+    ]
     return sorted(files, key=lambda model: model["name"].casefold())
 
 
@@ -709,13 +652,14 @@ def get_model(filename: str, user: OptionalCurrentUser) -> FileResponse:
         raise HTTPException(status_code=404, detail="Model not found.")
     if user is not None and not user.usergroup:
         raise HTTPException(status_code=404, detail="Model not found.")
-    group_dir = model_group_directory(user.usergroup if user else "demo")
-    model_path = group_dir / filename
-    resolved_model = resolve_model_reference(model_path)
-    if resolved_model is None:
+    group_name = user.usergroup if user else "demo"
+    if filename not in read_groups().get(group_name, []):
+        raise HTTPException(status_code=404, detail="Model not found.")
+    model_path = resolve_model_asset(filename)
+    if model_path is None:
         raise HTTPException(status_code=404, detail="Model not found.")
     return FileResponse(
-        resolved_model,
+        model_path,
         media_type="model/gltf-binary",
         filename=filename,
     )

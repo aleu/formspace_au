@@ -77,25 +77,28 @@ mapfile -t data_paths < <(
   resolve_data_paths "$PROD_ENV" "$PROJECT_ROOT/.venv/bin/python" false
 )
 [[ "${#data_paths[@]}" -eq 3 ]] ||
-  die "Could not resolve USERS_FILE, GROUPS_DIR, and MODELS_DIR from $PROD_ENV."
+  die "Could not resolve USERS_FILE, GROUPS_FILE, and MODELS_DIR from $PROD_ENV."
 USERS_FILE="${data_paths[0]}"
-GROUPS_DIR="${data_paths[1]}"
+GROUPS_FILE="${data_paths[1]}"
 MODELS_DIR="${data_paths[2]}"
 users_dir="$(dirname -- "$USERS_FILE")"
+groups_dir="$(dirname -- "$GROUPS_FILE")"
 
 validate_data_directory "$users_dir"
-validate_data_directory "$GROUPS_DIR"
+validate_data_directory "$groups_dir"
 validate_data_directory "$MODELS_DIR"
-for data_path in "$users_dir" "$GROUPS_DIR" "$GROUPS_DIR/demo" "$MODELS_DIR"; do
+for data_path in "$users_dir" "$groups_dir" "$MODELS_DIR"; do
   sudo test ! -L "$data_path" ||
     die "Production data paths must be real directories, not symlinks: $data_path"
 done
+sudo test ! -L "$GROUPS_FILE" ||
+  die "The production groups file must not be a symlink: $GROUPS_FILE"
 sudo install -d -o "$service_user" -g "$service_group" -m 0750 \
-  "$users_dir" "$GROUPS_DIR" "$GROUPS_DIR/demo" "$MODELS_DIR"
-sudo find "$GROUPS_DIR" "$MODELS_DIR" -type d \
+  "$users_dir" "$groups_dir" "$MODELS_DIR"
+sudo find "$MODELS_DIR" -type d \
   -exec chown "$service_user:$service_group" {} + \
   -exec chmod 0750 {} +
-sudo find "$GROUPS_DIR" "$MODELS_DIR" -type f \
+sudo find "$MODELS_DIR" -type f \
   -exec chown "$service_user:$service_group" {} + \
   -exec chmod 0640 {} +
 sudo test ! -L "$USERS_FILE" ||
@@ -105,8 +108,15 @@ if sudo test -e "$USERS_FILE"; then
     die "Expected a regular production users file: $USERS_FILE"
   sudo chown "$service_user:$service_group" "$USERS_FILE"
 fi
+if sudo test -e "$GROUPS_FILE"; then
+  sudo test -f "$GROUPS_FILE" ||
+    die "Expected a regular production groups file: $GROUPS_FILE"
+  sudo chown "$service_user:$service_group" "$GROUPS_FILE"
+fi
 ensure_admin_file "$USERS_FILE"
 validate_users_file "$PROJECT_ROOT/.venv/bin/python" "$USERS_FILE"
+ensure_groups_file "$GROUPS_FILE"
+validate_groups_file "$PROJECT_ROOT/.venv/bin/python" "$GROUPS_FILE"
 sudo install -d -o root -g root -m 0755 /var/www/formspace
 
 site_available=/etc/nginx/sites-available/formspace
@@ -174,5 +184,5 @@ printf 'Production setup complete for https://%s (HTTP until a certificate is in
   "$server_name"
 printf 'Environment: %s (mode 0600)\n' "$PROD_ENV"
 printf 'Users file: %s\n' "$USERS_FILE"
-printf 'Groups directory: %s\n' "$GROUPS_DIR"
+printf 'Groups file: %s\n' "$GROUPS_FILE"
 printf 'Models directory: %s\n' "$MODELS_DIR"

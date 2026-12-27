@@ -97,25 +97,28 @@ mapfile -t data_paths < <(
   resolve_data_paths "$STAGING_ENV" "$PROJECT_ROOT/.venv/bin/python" false
 )
 [[ "${#data_paths[@]}" -eq 3 ]] ||
-  die "Could not resolve USERS_FILE, GROUPS_DIR, and MODELS_DIR from $STAGING_ENV."
+  die "Could not resolve USERS_FILE, GROUPS_FILE, and MODELS_DIR from $STAGING_ENV."
 USERS_FILE="${data_paths[0]}"
-GROUPS_DIR="${data_paths[1]}"
+GROUPS_FILE="${data_paths[1]}"
 MODELS_DIR="${data_paths[2]}"
 users_dir="$(dirname -- "$USERS_FILE")"
+groups_dir="$(dirname -- "$GROUPS_FILE")"
 
 validate_data_directory "$users_dir"
-validate_data_directory "$GROUPS_DIR"
+validate_data_directory "$groups_dir"
 validate_data_directory "$MODELS_DIR"
-for data_path in "$users_dir" "$GROUPS_DIR" "$GROUPS_DIR/demo" "$MODELS_DIR"; do
+for data_path in "$users_dir" "$groups_dir" "$MODELS_DIR"; do
   sudo test ! -L "$data_path" ||
     die "Staging data paths must be real directories, not symlinks: $data_path"
 done
+sudo test ! -L "$GROUPS_FILE" ||
+  die "The staging groups file must not be a symlink: $GROUPS_FILE"
 sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0750 \
-  "$users_dir" "$GROUPS_DIR" "$GROUPS_DIR/demo" "$MODELS_DIR"
-sudo find "$GROUPS_DIR" "$MODELS_DIR" -type d \
+  "$users_dir" "$groups_dir" "$MODELS_DIR"
+sudo find "$MODELS_DIR" -type d \
   -exec chown "$(id -un):$(id -gn)" {} + \
   -exec chmod 0750 {} +
-sudo find "$GROUPS_DIR" "$MODELS_DIR" -type f \
+sudo find "$MODELS_DIR" -type f \
   -exec chown "$(id -un):$(id -gn)" {} + \
   -exec chmod 0640 {} +
 sudo test ! -L "$USERS_FILE" ||
@@ -125,8 +128,15 @@ if sudo test -e "$USERS_FILE"; then
     die "Expected a regular staging users file: $USERS_FILE"
   sudo chown "$(id -un):$(id -gn)" "$USERS_FILE"
 fi
+if sudo test -e "$GROUPS_FILE"; then
+  sudo test -f "$GROUPS_FILE" ||
+    die "Expected a regular staging groups file: $GROUPS_FILE"
+  sudo chown "$(id -un):$(id -gn)" "$GROUPS_FILE"
+fi
 ensure_admin_file "$USERS_FILE"
 validate_users_file "$PROJECT_ROOT/.venv/bin/python" "$USERS_FILE"
+ensure_groups_file "$GROUPS_FILE"
+validate_groups_file "$PROJECT_ROOT/.venv/bin/python" "$GROUPS_FILE"
 
 site_available=/etc/nginx/sites-available/formspace-staging
 site_enabled=/etc/nginx/sites-enabled/formspace-staging
@@ -190,6 +200,6 @@ printf 'Staging setup complete for https://localhost, https://127.0.0.1, and htt
   "$staging_ip"
 printf 'Environment: %s (mode 0600)\n' "$STAGING_ENV"
 printf 'Users file: %s\n' "$USERS_FILE"
-printf 'Groups directory: %s\n' "$GROUPS_DIR"
+printf 'Groups file: %s\n' "$GROUPS_FILE"
 printf 'Models directory: %s\n' "$MODELS_DIR"
 printf 'mkcert CA directory: %s\n' "$(mkcert -CAROOT)"
