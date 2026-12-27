@@ -72,7 +72,9 @@ function LoadedModel({ source }: { source: string }) {
   }, [gltf.scene]);
   return (
     <group scale={scale}>
-      <primitive object={gltf.scene} position={center.clone().negate()} />
+      <group position={center.clone().negate()}>
+        <primitive object={gltf.scene} />
+      </group>
     </group>
   );
 }
