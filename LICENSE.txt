@@ -1,0 +1,43 @@
+PROPRIETARY SOURCE-AVAILABLE LICENSE
+Copyright (c) 2027 upornikov@gmail.com. All rights reserved.
+
+1. Scope of Viewing
+This repository is made publicly visible for inspection and evaluation
+purposes only. Viewing the source code in this repository does not grant any
+license to deploy, run, host, sublicense, sell, distribute, or otherwise use
+the Software in production or for commercial or internal operations.
+
+2. Permission Required for Use
+Any use of the Software beyond passive viewing requires a separate, prior
+written agreement (such as a signed Master Services Agreement or End User
+License Agreement) executed by upornikov@gmail.com.
+
+3. Restrictions
+Except to the extent expressly permitted by a written agreement with
+upornikov@gmail.com or by non-waivable applicable law, you shall not:
+  (a) modify, adapt, translate, or create derivative works of the Software;
+  (b) reverse engineer, decompile, disassemble, or otherwise attempt to
+      derive source code, algorithms, prompts, schemas, or underlying trade
+      secrets from any related build, deployment, or API;
+  (c) copy, mirror, redistribute, publish, lease, lend, or sublicense the
+      Software or any portion of it; or
+  (d) remove or alter copyright, trademark, or proprietary notices.
+
+4. Third-Party Components
+This Software may reference or depend on third-party libraries or packages
+governed by their own respective licenses. Nothing in this License grants
+rights beyond those permitted under such third-party terms.
+
+5. No Contributions Accepted Under Open-Source Terms
+Pull requests, issues, or other submissions are not accepted under an
+inbound-equals-outbound open-source license unless agreed in writing.
+
+6. Disclaimer & Limitation of Liability
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. TO THE MAXIMUM EXTENT
+PERMITTED BY LAW, upornikov@gmail.com SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES,
+OR OTHER LIABILITY ARISING FROM THE SOFTWARE.
+
+7. Licensing Inquiries
+To request a client license or written permission, contact: upornikov@gmail.com
