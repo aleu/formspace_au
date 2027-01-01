@@ -4,6 +4,14 @@ A full-stack starter for browsing and previewing GLB models. The React and
 TypeScript frontend uses React Three Fiber; FastAPI handles sign-in and serves
 each user's group-specific model library.
 
+## Model workspace
+
+![Model Workspace](frontend/demo/model_ws.png)
+
+## Admin workspace
+
+![Admin Workspace](frontend/demo/admin_ws.png)
+
 ## Requirements
 
 - Python 3.10+
